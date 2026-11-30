@@ -74,6 +74,17 @@ function scrollEnd(node) {
   const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   requestAnimationFrame(() => node.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' }));
 }
+// 지난 확인 카드·선택 버튼은 다음 단계로 넘어가면 눌리지 않게 닫는다(같은 카드가 또 쌓이지 않게). 추천 질문 칩은 계속 쓴다
+function freeze() {
+  log.querySelectorAll('.choices:not(.faq) button:not(.start), .understood button, .understood select').forEach((b) => (b.disabled = true));
+  log.querySelectorAll('.understood').forEach((u) => u.classList.add('frozen'));
+}
+// 위에 붙어 있는 고정 영역(머리줄·단계 띠·진행 띠)에 가려지지 않게, 그 높이만큼 비워서 해당 요소를 보여 준다
+function scrollBelowSticky(node) {
+  const top = Math.max(0, ...['.top', '#steps', '#miniLedger'].map((q) => { const e = $(q); return e && getComputedStyle(e).position === 'sticky' ? e.getBoundingClientRect().bottom : 0; }));
+  const y = node.getBoundingClientRect().top + window.scrollY - top - 12;
+  window.scrollTo({ top: Math.max(0, y), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
 function bot(text) { const m = el('div', { class: 'msg bot' }, text); log.append(m); scrollEnd(m); return m; }
 function user(text) { const m = el('div', { class: 'msg user' }, text); log.append(m); scrollEnd(m); }
 function botWide(node) { const m = el('div', { class: 'msg bot wide' }, node); log.append(m); scrollEnd(m); return m; }
@@ -181,6 +192,7 @@ function navRow() {
 }
 
 function ask(key) {
+  freeze();
   state.hist.push(snapshot());
   state.pending = key;
   state.asked.add(key);
@@ -207,6 +219,8 @@ function missing() {
     return [];
   }
   if (f.situation !== '중고거래 피해') return [];
+  // 연락 상태와 상관없이 이미 분류가 정해지는 정보(다른 물건·남의 사진·이미 쓴 쿠폰)가 나왔으면 남은 질문은 건너뛴다
+  if (['전혀 다른 물건이 옴', '쿠폰·번호가 이미 사용됨·없음'].includes(f.receipt) || ['남의 사진이었음', '다른 피해 글을 봄'].includes(f.fakePost)) return [];
   const keys = ['payment', 'receipt', 'contact', 'product'];
   if (state.buttonMode) keys.push('fakePost'); // 자유 입력에서는 되묻지 않음(기획서)
   return keys.filter((k) => f[k] === '모름' && !state.asked.has(k));
@@ -230,7 +244,11 @@ async function onText(text) {
   if (!crisisNow) {
     try {
       const d = await post('/api/ask', { question: text, facts: state.facts, stage: 'pre' });
-      if (d.kind !== 'event') { showReply(d); return; }
+      if (d.kind !== 'event') {
+        showReply(d);
+        if (d.resume) resumeDiagnosis(); // 질문에 답한 뒤 하던 진단 질문으로 돌아온다
+        return;
+      }
       if (d.prefix) bot(d.prefix);
     } catch { /* 못 받으면 사건 설명으로 보고 이어간다 */ }
   }
@@ -257,7 +275,7 @@ async function onText(text) {
     // 이용자에게는 기술 문구 없이 할 일만
     log.append(el('p', { class: 'meta' }, '자동 정리가 잠시 어려워 간단히 정리했어요. 틀린 칸은 고쳐 주세요.'));
   } else {
-    log.append(el('p', { class: 'meta' }, 'AI 활용'));
+    log.append(el('p', { class: 'ai-note' }, 'AI는 문장 정리만 하고, 판단은 정해진 기준이 해요.'));
   }
 
   if (state.facts.crisis === '있음') {
@@ -267,6 +285,13 @@ async function onText(text) {
     return;
   }
   understood();
+}
+
+// 진단 도중 질문에 답한 뒤: 답하던 질문을 다시 보여 주고, 확인 카드를 보던 중이면 카드에서 이어가라고 알린다
+function resumeDiagnosis() {
+  if (state.pending) { const k = state.pending; state.pending = null; state.asked.delete(k); return ask(k); }
+  if (log.querySelector('.understood:not(.frozen)')) return bot('답을 확인하셨으면 위 확인 카드에서 이어서 진행해 주세요.');
+  if (state.buttonMode || Object.entries(state.facts).some(([k, v]) => k !== 'crisis' && v !== '모름')) return next();
 }
 
 // ---------- 결과 뒤 질문 ----------
@@ -293,39 +318,46 @@ function showReply(d) {
     botWide(box);
   }
   if (d.notice) log.append(el('p', { class: 'meta' }, d.notice));
-  if (d.related?.length) {
-    bot(d.relatedLabel || '이런 질문도 많이 해요.');
-    faqRow({ faq: d.related });
-  }
+  if (d.related?.length && state.result) faqRow({ faq: d.related }); // 입력창 바로 위 추천 질문 칸을 바꾼다
 }
 
 // final=false: 글을 정리한 직후(모르는 칸은 이어서 버튼으로 물음)
 // final=true : 결과 직전 확인. 버튼으로 잘못 고른 답도 여기서 고친다
 let understoodSeq = 0;
 function understood(final = false) {
+  freeze();
   if (final) state.hist.push(snapshot());
   const keys = ['situation', 'payment', 'receipt', 'contact', 'fakePost', 'product'];
   const n = ++understoodSeq;
-  const grid = el('div', { class: 'fact-grid' });
   const selects = {};
-  for (const k of keys) {
-    const s = el('select', { id: `f${n}-${k}` }, FIELDS[k].values.map((v) => { const o = el('option', { value: v }, v); if (state.facts[k] === v) o.selected = true; return o; }));
-    selects[k] = s;
-    grid.append(el('div', { class: 'field' }, el('label', { for: `f${n}-${k}` }, FIELDS[k].label), s));
-  }
+  const field = (k) => {
+    const sel = el('select', { id: `f${n}-${k}` }, FIELDS[k].values.map((v) => { const o = el('option', { value: v }, v); if (state.facts[k] === v) o.selected = true; return o; }));
+    selects[k] = sel;
+    return el('div', { class: 'field' }, el('label', { for: `f${n}-${k}` }, FIELDS[k].label), sel);
+  };
+  // 이해한 칸은 한 줄 요약으로, 「모름」인 칸은 바로 고를 수 있게 펼치고, 나머지는 「고치기」를 눌러야 펼친다
+  const known = keys.filter((k) => state.facts[k] !== '모름');
+  const unknown = keys.filter((k) => state.facts[k] === '모름');
+  const summary = known.length
+    ? el('p', { class: 'understood-sum' }, known.map((k) => `${FIELDS[k].label} ${state.facts[k]}`).join(' · '))
+    : null;
+  const openGrid = el('div', { class: 'fact-grid' }, unknown.map(field));
+  const fixGrid = el('div', { class: 'fact-grid' }, known.map(field));
+  const fix = known.length ? el('details', { class: 'understood-fix' }, el('summary', { class: 'btn outlined' }, '고칠 칸이 있어요'), fixGrid) : null;
   const btn = el('button', { class: 'btn primary', type: 'button' }, final ? '맞아요, 결과 보기' : '맞아요, 계속하기');
   const box = el('div', { class: 'understood' },
     el('h3', {}, final ? '이렇게 정리했어요. 맞나요?' : '이렇게 이해했어요'),
     el('p', { class: 'sub' }, final
-      ? '잘못 누른 답이 있으면 그 칸을 눌러 바로 고쳐 주세요. 다 맞으면 아래 버튼을 눌러 주세요.'
-      : '틀린 칸은 고쳐 주세요. 모르는 칸은 버튼으로 다시 여쭤볼게요.'),
-    grid, btn);
+      ? '다 맞으면 아래 버튼을 눌러 주세요. 잘못된 칸이 있으면 「고칠 칸이 있어요」를 눌러 고쳐 주세요.'
+      : '틀린 칸은 고쳐 주세요. 「모름」인 칸은 버튼으로 다시 여쭤볼게요.'),
+    summary, unknown.length ? el('p', { class: 'understood-unk' }, '아직 모르는 칸') : null, unknown.length ? openGrid : null, fix, btn);
   botWide(box);
   const nav = final ? navRow() : null;
   btn.addEventListener('click', () => {
     nav?.remove();
     for (const k of keys) { state.facts[k] = selects[k].value; selects[k].disabled = true; }
     btn.disabled = true;
+    box.classList.add('frozen');
     renderLedger();
     // 고친 결과 아직 안 물은 칸이 생기면 그것부터 묻고, 없으면 확인 끝
     state.confirmed = missing().length === 0;
@@ -342,8 +374,8 @@ async function classifyNow() {
   if (r.crisis) showCrisis();
   const g = r.guide;
   const isFraud = r.result === 'fraud';
-  // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 주므로 목록은 2번부터 잇는다
-  const steps = el('ol', g.steps.length > 1 ? { start: '2' } : {}, g.steps.slice(1).map((s) => el('li', {}, s)));
+  // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 주고, 아래 목록은 「그다음 할 일」로 1번부터 센다
+  const steps = el('ol', {}, g.steps.slice(1).map((s) => el('li', {}, s)));
   if (isFraud && state.facts.product.startsWith('비실물') && g.nonPhysical) steps.append(el('li', {}, g.nonPhysical));
   const box = el('section', { class: `result ${g.color}` },
     el('span', { class: 'badge' }, g.label),
@@ -354,13 +386,17 @@ async function classifyNow() {
     el('div', { class: 'why' },
       el('span', { class: 'why-label' }, '왜 이렇게 안내했나요?'),
       el('p', {}, r.ruleText)),
-    el('h4', { class: 'sr' }, '지금 할 일'), steps,
+    g.steps.length > 1 ? el('h4', { class: 'then-label' }, '그다음 할 일') : null, steps,
     el('div', { class: 'orgs' }, g.orgs.map((o) => el('div', { class: 'org' }, el('b', {}, o.name), o.link ? el('a', { href: o.link, target: '_blank', rel: 'noopener' }, o.how) : el('span', {}, o.how)))),
     el('p', { class: 'disclaimer' }, '※ 이 안내는 법적 판단이 아닙니다. 사기 여부는 수사기관이, 분쟁은 조정 기관이 판단해요.'),
   );
   const resultMsg = botWide(box);
   if (r.result === 'dispute') botWide(draftBox());
-  if (r.result !== 'out') { botWide(sheetBox(r)); botWide(nextBox(r)); }
+  if (r.result !== 'out') {
+    // 결과만 읽고 지나치지 않게, 바로 아래에서 증거 정리표를 만들 차례임을 크게 알린다
+    botWide(el('p', { class: 'sheet-lead' }, '다음은 기관에 낼 증거 정리표를 만들어요'));
+    botWide(sheetBox(r)); botWide(nextBox(r));
+  }
   const laws = lawBox(r);
   if (laws) botWide(laws);
   setStage(2, { sheet: r.result !== 'out' });
@@ -368,10 +404,11 @@ async function classifyNow() {
     el('button', { class: 'btn outlined', type: 'button', onclick: openAgent }, '365센터 상담원 연결'),
     el('button', { class: 'btn ghost', type: 'button', onclick: restart }, '처음부터 다시'));
   log.append(row);
-  bot('궁금한 점이 있으면 맨 아래 칸에 편하게 물어보세요.\n이러한 질문이 있을 수 있어요. 눌러서 바로 물어볼 수도 있어요.');
+  bot('궁금한 점이 있으면 아래 칸에 편하게 물어보세요. 입력창 위의 추천 질문을 눌러도 돼요.');
+  $('#input').placeholder = '더 궁금한 점을 물어보세요'; $('#input').rows = 1; // 결과 단계: 입력칸을 낮춰 화면을 덜 차지하게
   faqRow(r);
-  // 정리표·다음 단계까지 붙은 뒤, 결과 상자 맨 위에서 읽기 시작하게 한다
-  requestAnimationFrame(() => resultMsg.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+  // 정리표·다음 단계까지 붙은 뒤, 결과 상자 맨 위(라벨·제목)가 위쪽 고정 영역에 가려지지 않게 보여 준다
+  requestAnimationFrame(() => scrollBelowSticky(resultMsg));
 }
 
 function headline(r) {
@@ -583,7 +620,17 @@ function sheetBox(r) {
   const pre = el('pre', { 'aria-label': '정리표 미리보기' });
   const values = () => Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
   const files = () => state.photos.map((p) => p.file);
-  const refresh = () => (pre.textContent = sheetText(r, values(), files()));
+  const TOTAL = SHEET_INPUTS.length + 1; // 입력 5칸 + 증거 사진 1칸 = 6칸
+  const bar = el('i'); const count = el('b', {}, `0 / ${TOTAL}칸 채움`);
+  const meter = el('div', { class: 'sheet-meter', role: 'group', 'aria-label': '정리표 채움 현황' }, el('span', { class: 'meter-bar', 'aria-hidden': 'true' }, bar), count);
+  const fillCount = () => Object.values(inputs).filter((i) => i.value.trim()).length + (state.photos.length ? 1 : 0);
+  const refresh = () => {
+    pre.textContent = sheetText(r, values(), files());
+    const n = fillCount();
+    bar.style.width = `${(n / TOTAL) * 100}%`;
+    count.textContent = `${n} / ${TOTAL}칸 채움`;
+    window.dispatchEvent(new CustomEvent('sheet-progress', { detail: { filled: n, total: TOTAL } })); // 「남은 일」 1번 체크용
+  };
   state.onPhotos = refresh;
   // 정리표에 적기 시작하면 「내려받지 않음」 상태가 된다(창을 닫을 때 경고)
   Object.values(inputs).forEach((i) => i.addEventListener('input', () => { refresh(); state.unsaved = true; }));
@@ -592,15 +639,15 @@ function sheetBox(r) {
   let downloaded = false;
   const done = (msg) => {
     toast(msg);
-    setStage(4);
-    const first = nextSteps(r)[0];
+    setStage(3);
+    const first = nextSteps(r).find((x) => x.key !== 'sheet');
     if (!downloaded) bot(`정리표를 내려받았어요. 다음 단계: ${first.title} — ${first.text}`);
     downloaded = true;
     state.unsaved = false;
   };
   // 시간이 걸리는 내려받기(PDF·ZIP)는 버튼에 「만드는 중…」을 보여 주고 실패하면 이유를 알려 준다
-  const busyBtn = (label, fn) => {
-    const b = el('button', { class: 'btn outlined', type: 'button' }, label);
+  const busyBtn = (label, fn, cls = 'outlined') => {
+    const b = el('button', { class: `btn ${cls}`, type: 'button' }, label);
     b.addEventListener('click', async () => {
       if (b.disabled) return;
       b.disabled = true; b.textContent = '만드는 중…';
@@ -612,7 +659,7 @@ function sheetBox(r) {
   const pdfBtn = busyBtn('PDF로 내려받기', async () => {
     saveBlob(await makePdfBlob(r, values(), files()), `증거정리표_${fileDate()}.pdf`);
     done('PDF로 내려받았어요');
-  });
+  }, 'primary');
   const zipBtn = busyBtn('사진 포함 ZIP 내려받기', async () => {
     await loadLib('jszip');
     const zip = new window.JSZip();
@@ -624,20 +671,26 @@ function sheetBox(r) {
     done(state.photos.length ? `사진 ${state.photos.length}장을 묶어 내려받았어요` : 'ZIP으로 내려받았어요(사진 없이)');
   });
 
+  const lead = r.result === 'unclear'
+    ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요.'
+    : '기관에 낼 서류예요. 6칸을 채우면 됩니다.';
+  const docIcon = el('span', { class: 'sheet-icon', 'aria-hidden': 'true' });
+  docIcon.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>';
   const box = el('div', { class: 'sheet' },
-    el('h3', {}, '증거 정리표'),
-    el('p', { class: 'sub' }, '항상 같은 6칸 양식이에요. 진단 결과·체크리스트·제출 기관은 이미 채워 두었어요. 날짜·금액·상대방 정보는 아는 것만 적고, 나머지는 「모름」으로 남아요. 이 화면 밖으로 저장되지 않아요.'),
-    // 입력 칸과 미리보기는 접어 둔다(결과 화면이 길어지지 않게). 버튼은 늘 보인다
+    el('h3', {}, docIcon, '증거 정리표'),
+    el('p', { class: 'sheet-lead-text' }, lead),
+    el('p', { class: 'sub' }, '진단 결과·체크리스트·제출 기관은 이미 채워 두었어요. 날짜·금액·상대방 정보는 아는 것만 적으면 되고, 이 화면 밖으로 저장되지 않아요.'),
+    meter,
+    // 입력 칸은 접어 둔다(결과 화면이 길어지지 않게). 접는 단추를 큰 주 버튼으로 둔다
     el('details', { class: 'sheet-fold' },
-      el('summary', { class: 'btn outlined' }, '정리표 칸 채우기'),
+      el('summary', { class: 'btn primary big' }, '정리표 칸 채우기'),
       grid), // 미리보기(pre)는 화면에 두지 않는다 — 헷갈려서. 내려받기·복사 내용으로만 쓴다
     photoPicker('photoInput'),
-    el('div', { class: 'row' },
-      el('button', { class: 'btn primary', type: 'button', onclick: downloadTxt }, '정리표 내려받기(.txt)'),
-      pdfBtn, zipBtn,
+    el('div', { class: 'row sheet-actions' },
+      pdfBtn,
+      el('button', { class: 'btn outlined', type: 'button', onclick: downloadTxt }, '정리표 내려받기(.txt)'),
+      zipBtn,
       el('button', { class: 'btn outlined', type: 'button', onclick: () => copy(pre.textContent) }, '정리표 복사')));
-  // 정리표를 만지기 시작하면 「정리표 받기」 단계로 넘어간다
-  for (const ev of ['focusin', 'click']) box.addEventListener(ev, () => setStage(3));
   return box;
 }
 
@@ -645,6 +698,13 @@ function sheetBox(r) {
 function nextSteps(r) {
   const link = (name) => r.guide.orgs.find((o) => o.name.includes(name))?.link;
   const call365 = { label: '☎ 142-235 전화하기', href: 'tel:142235' };
+  // 모든 결과의 1번 할 일: 증거 정리표 채우기(6칸을 다 채우면 자동으로 체크된다)
+  const sheetStep = {
+    key: 'sheet',
+    title: '증거 정리표 채우기',
+    text: r.result === 'unclear' ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요. 6칸을 채우면 자동으로 체크돼요.' : '기관에 낼 서류예요. 6칸을 채우면 자동으로 체크돼요.',
+    action: { label: '정리표 칸 채우기', onclick: openSheetFold },
+  };
   // 정리표 5번(첨부 증거)을 먼저 갖춘 뒤에 기관으로 간다 — 바로 신고부터 안내하지 않는다
   const prep = {
     title: '첨부할 증거부터 모으기',
@@ -654,23 +714,34 @@ function nextSteps(r) {
     tip: '캡처할 때는 날짜·시간이 화면에 보이게 하고, 대화는 중간을 빼지 말고 처음부터 끝까지 이어서 찍으세요. 판매 글과 상대 프로필은 지워지기 전에 가장 먼저 남기세요.',
   };
   if (r.result === 'fraud') return [
+    sheetStep,
     prep,
     { title: '이체한 은행에 전화', text: '정리표의 입금 계좌를 알려 주고 지급정지가 되는지 물어보세요. 은행마다 판단이 달라요.' },
     { title: '경찰에 신고', text: '신고서를 쓸 때 정리표 내용을 옮겨 적고, 체크리스트의 캡처 파일을 첨부하세요. 경찰서 방문도 돼요.', action: { label: '사이버범죄 신고하러 가기', href: link('경찰청') } },
     { title: '막히면 365센터', text: '신고 중 모르는 것이 있으면 연락하세요.', action: call365 },
   ];
   if (r.result === 'dispute') return [
+    sheetStep,
     prep,
     { title: '판매자에게 요청', text: '요청 메시지 초안을 거래 앱 대화창으로 보내고, 보낸 화면도 캡처해 두세요.', action: { label: '요청 메시지 복사', onclick: () => copy($('#draft')?.value || '') } },
     { title: '거래 앱 고객센터', text: '답이 없거나 거절하면 정리표를 내고 1차 조정을 요청하세요.' },
     { title: '분쟁조정위원회', text: '플랫폼 조정이 안 되면 정리표와 캡처 파일로 2차 조정을 신청하세요.', action: { label: '분쟁조정 신청하러 가기', href: link('분쟁조정') } },
   ];
   return [
+    sheetStep,
     { title: '365센터 상담원 연결', text: '전화로 연결하고, 길잡이가 정리한 내용을 상담원에게 알려 주세요.', action: { label: '상담원 연결 열기', onclick: openAgent } },
     { title: '증거 보관', text: '상담을 기다리는 동안 판매 글·대화·입금 내역 캡처를 지우지 말고 보관하세요.' },
   ];
 }
 
+function openSheetFold() {
+  const fold = log.querySelector('.sheet .sheet-fold');
+  if (!fold) return;
+  fold.open = true;
+  scrollBelowSticky(fold.closest('.msg') || fold);
+}
+
+let sheetListener = null;
 function nextBox(r) {
   const steps = nextSteps(r);
   const progress = el('span', { class: 'next-progress', 'aria-live': 'polite' });
@@ -711,6 +782,16 @@ function nextBox(r) {
     return li;
   }));
   refreshProgress();
+  // 정리표 6칸을 다 채우면 1번 할 일이 자동으로 체크된다(직접 눌러도 된다)
+  if (sheetListener) window.removeEventListener('sheet-progress', sheetListener);
+  let auto = false;
+  sheetListener = (e) => {
+    const it = items[0];
+    if (!it || steps[0].key !== 'sheet') return;
+    const full = e.detail.filled >= e.detail.total;
+    if (full && !it.on) { it.set(true); auto = true; } else if (!full && auto && it.on) { it.set(false); auto = false; }
+  };
+  window.addEventListener('sheet-progress', sheetListener);
   return el('section', { class: 'next', 'aria-labelledby': 'nextTitle' },
     el('p', { class: 'next-eyebrow' }, `${r.guide.label} · 남은 일 ${steps.length}가지 · `, progress),
     el('h3', { id: 'nextTitle' }, '정리표를 다 썼다면, 이제 이렇게 하세요'),
@@ -723,8 +804,10 @@ function nextBox(r) {
 function faqs(r) {
   return Array.isArray(r.faq) && r.faq.length ? r.faq : [{ id: 12, q: '365센터는 뭘 해 주나요?' }, { id: 5, q: '변호사 없이도 도움받을 수 있나요?' }];
 }
+// 추천 질문은 입력창 바로 위 칸(#suggest)에 둔다. 누르면 그 질문의 답이 대화에 나온다
 function faqRow(r) {
-  const row = el('div', { class: 'choices faq' }, faqs(r).map((f) => el('button', {
+  const bar = $('#suggest');
+  bar.replaceChildren(el('span', { class: 'suggest-label' }, '이런 질문도 많이 해요'), ...faqs(r).map((f) => el('button', {
     class: 'chip', type: 'button',
     onclick: async () => {
       if (state.busy) return;
@@ -733,7 +816,7 @@ function faqRow(r) {
       try { await answerQuestion(f.q, f.id); } finally { state.busy = false; $('#sendBtn').disabled = false; }
     },
   }, f.q)));
-  log.append(row); scrollEnd(row);
+  bar.hidden = false;
 }
 
 // ---------- 관련 법령 보기(국가법령정보 조회) ----------
@@ -786,18 +869,26 @@ function summaryText() {
     state.aiNote ? `- 정리 방식: ${state.aiNote}` : '- 정리 방식: 버튼 답변',
   ].join('\n');
 }
-function openAgent() { $('#agentSummary').textContent = summaryText(); $('#agentDialog').showModal(); }
+// 진단이 끝나기 전에는 정리 내용이 대부분 「모름」이라 복사할 내용이 없다 — 안내만 보여 주고 복사 단추는 막는다
+function openAgent() {
+  const ready = Boolean(state.result);
+  $('#agentSummary').textContent = ready ? summaryText() : '진단을 마친 뒤 이용해 주세요. 상담원에게 읽어 줄 정리 내용은 진단이 끝나면 만들어져요.';
+  $('#copySummary').disabled = !ready;
+  $('#agentDialog').showModal();
+}
 $('#agentBtn').addEventListener('click', openAgent);
 $('#closeAgent').addEventListener('click', () => $('#agentDialog').close());
-$('#copySummary').addEventListener('click', () => copy(summaryText()));
+$('#copySummary').addEventListener('click', () => { if (state.result) copy(summaryText()); });
 
 // ---------- 시작 ----------
+const PLACEHOLDER_START = '예: 이어폰 산다고 15만 원 보냈는데 판매자가 답이 없어요';
 function restart() {
   if (state.unsaved && !confirm('작성한 증거 정리표를 아직 내려받지 않았어요.\n처음부터 하면 적은 내용이 지워져요. 그래도 처음부터 할까요?')) return;
   state.unsaved = false;
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? '없음' : '모름']));
   state.asked = new Set(); state.buttonMode = false; state.pending = null; state.result = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
   log.replaceChildren(); $('#crisisSlot').replaceChildren();
+  $('#suggest').replaceChildren(); $('#suggest').hidden = true; $('#input').placeholder = PLACEHOLDER_START; $('#input').rows = 2;
   renderLedger(); start();
 }
 
@@ -816,19 +907,34 @@ function start() {
     el('span', { class: 'warn' }, '길잡이는 기관에 대신 접수하지 않아요. 정리표를 들고 직접 신고·신청하셔야 해요.'),
     el('b', {}, '글로 쓰기 어려우시면 아래 「버튼으로 답할게요」를 눌러 주세요.'));
   // 이 버튼은 언제나 누를 수 있다. 누르면 버튼 질문을 처음부터 다시 시작한다
-  const startBtn = el('button', { class: 'chip start', type: 'button', onclick: startButtonFlow }, '버튼으로 답할게요');
+  const startBtn = el('button', { class: 'chip start', type: 'button', onclick: () => startButtonFlow() }, '버튼으로 답할게요');
   log.append(el('div', { class: 'choices' }, startBtn));
+  // 자주 겪는 상황: 누르면 그 상황을 이미 고른 채로 버튼 질문을 이어간다
+  const common = [
+    ['돈은 보냈는데 물건이 안 와요', { receipt: '못 받음' }],
+    ['받은 물건이 설명과 달라요', { receipt: '설명과 상태가 다름' }],
+    ['쿠폰·상품권이 안 돼요', { receipt: '쿠폰·번호가 이미 사용됨·없음', product: '비실물(쿠폰·상품권·티켓)' }],
+  ];
+  log.append(el('p', { class: 'start-label' }, '자주 겪는 상황이라면 눌러 주세요'));
+  log.append(el('div', { class: 'choices start-common' }, common.map(([label, preset]) => el('button', { class: 'chip', type: 'button', onclick: () => startButtonFlow({ label, preset }) }, label))));
 }
 
-function startButtonFlow() {
+function startButtonFlow(pick) {
   // 아직 안 누른 이전 질문 버튼은 닫아 두고(헷갈리지 않게), 사실 칸을 비운 뒤 처음부터 묻는다
   log.querySelectorAll('.choices button:not(.start), .understood button, .understood select').forEach((b) => (b.disabled = true));
   const crisis = state.facts.crisis;
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? crisis : '모름']));
   state.asked = new Set(); state.pending = null; state.result = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
   state.buttonMode = true;
+  $('#suggest').replaceChildren(); $('#suggest').hidden = true; $('#input').placeholder = PLACEHOLDER_START; $('#input').rows = 2;
+  if (pick?.preset) {
+    // 자주 겪는 상황: 중고거래 피해로 보고, 고른 상황의 값을 미리 채운 뒤 아직 모르는 칸만 묻는다
+    state.facts.situation = '중고거래 피해';
+    Object.assign(state.facts, pick.preset);
+    state.asked.add('situation');
+  }
   renderLedger();
-  user('버튼으로 답할게요');
+  user(pick?.label || '버튼으로 답할게요');
   next();
 }
 

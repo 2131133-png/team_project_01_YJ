@@ -54,7 +54,7 @@ export const FAQS = [
     ],
     links: [KLAC] },
   { id: 5, q: '변호사 없이도 도움받을 수 있나요?',
-    keywords: ['변호사', '법률', '법률구조', '공단', '132', '소송비용', '소송 비용', '무료 상담', '무료상담'],
+    keywords: ['변호사', '법률', '법률구조', '공단', '132', '무료 상담', '무료상담'],
     answer: [
       '대한법률구조공단에서 중고거래 피해도 법률상담과 민사소송 지원을 받을 수 있어요. 상담은 전화·채팅(☎132), 면접, 화상, 사이버상담으로 해요.',
       '무료 법률구조는 요건에 해당해야 해서, 내가 해당하는지는 공단에 확인하셔야 해요.',
@@ -182,7 +182,9 @@ const byId = (id) => FAQS.find((f) => f.id === id);
 export const faqById = byId;
 export const faqList = (key) => (FIRST[key] || FIRST.other).map((id) => ({ id, q: byId(id).q }));
 
-// 점수 = 맞은 단어 글자 수의 합, 진단 결과에 맞는 질문이면 1점 더. 맞은 단어가 없으면 null
+// 점수 = 맞은 단어 글자 수의 합, 진단 결과에 맞는 질문이면 1점 더. 점수가 MIN_SCORE 미만이면 답하지 않는다
+// (단어 하나만 약하게 맞아 엉뚱한 답이 나오는 것을 막는다). 맞는 질문이 없으면 null
+export const MIN_SCORE = 4;
 export function matchFaq(text, key) {
   const t = String(text).replace(/\s+/g, ' ');
   const first = FIRST[key] || FIRST.other;
@@ -191,10 +193,14 @@ export function matchFaq(text, key) {
     const hit = f.keywords.filter((k) => t.includes(k));
     if (!hit.length) continue;
     const score = hit.reduce((n, k) => n + k.length, 0) + (first.includes(f.id) ? 1 : 0);
-    if (!best || score > best.score) best = { faq: f, score };
+    if (score >= MIN_SCORE && (!best || score > best.score)) best = { faq: f, score };
   }
-  return best ? best.faq : null;
+  return best; // { faq, score } 또는 null
 }
+
+// 확인된 공식 자료가 없는 주제(소액 수사 여부, 합의, 소송 비용): 일부러 정해진 안내(「정확히 알려 드리기 어려워요」)로 보낸다
+const NO_DATA = [/소송\s*비용|소송비|비용이\s*(얼마|드)/, /합의/, /수사(를)?\s*(해|하|진행)/];
+export const outOfScope = (text) => NO_DATA.some((re) => re.test(String(text)));
 
 // 화면에 돌려줄 답 한 건: 문장·바로 연결·관련 질문
 export function faqReply(f, key) {
@@ -226,7 +232,7 @@ const THANKS = [
 ];
 const GREETING = '안녕하세요. 어떤 일이 있었는지 편하게 적어 주시거나, 처음 화면에서 상황을 골라 주세요.';
 const CALL_HINT = '말로 상담받고 싶으시면 전화로 이야기할 수도 있어요.';
-export const NOT_FOUND = '이 질문은 제가 정확히 알려 드리기 어려워요. 아래 상담 창구에서 확인하실 수 있어요.';
+export const NOT_FOUND = '그 부분은 제가 정확히 알려 드리기 어려워요. 온라인피해 365센터 ☎142-235(월~금 09:00~12:00, 13:00~18:00)로 문의하시거나, 누리집 www.helpos.kr 온라인 상담(24시간 신청)을 이용해 주세요.';
 export const NOT_FOUND_LINKS = [C365, KLAC];
 export const RELATED_LABEL = '이런 질문도 많이 해요.';
 
@@ -238,6 +244,9 @@ const QUESTION = ['?', '？', '어떻게', '어디', '언제', '얼마', '뭐', 
 const HELLO = ['안녕', '반갑', '여보세요', '하이', '헬로'];
 
 const has = (t, list) => list.some((w) => t.includes(w));
+
+// 질문 말투이고 사건 설명 표현은 없으면 질문으로 본다(진단 중 글이 길어도 질문이면 답하기 위해)
+export const isQuestionLike = (text) => has(String(text), QUESTION) && !has(String(text), EVENT);
 
 export function intentOf(text) {
   const t = String(text).trim();
