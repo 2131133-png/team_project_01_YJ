@@ -57,6 +57,8 @@ export default async function handler(req, res) {
   if (!text.trim()) return res.status(400).json({ error: '내용이 비어 있어요' });
 
   const crisisWord = hasCrisisWord(text);
+  // 위기 표현이 든 글은 AI 로 보내지 않는다(화면도 이 경우 이 주소를 부르지 않는다. 직접 부른 경우를 위한 방어)
+  if (crisisWord) return res.status(200).json({ facts: { ...emptyFacts(), crisis: '있음' }, mode: 'demo', crisisWord: true });
   const ai = await askAi(SYSTEM, mask(text));
   const parsed = ai.text ? parseJson(ai.text) : null;
   if (ai.text && !parsed) ai.tried[ai.tried.length - 1] = { name: ai.provider, ok: false, reason: '형식 오류(JSON 아님)' };
@@ -73,7 +75,8 @@ export default async function handler(req, res) {
     facts,
     mode: live ? 'live' : 'demo',
     // AI 이름·모델명은 응답에 싣지 않는다(성공·실패 여부와 이유만)
-    tried: ai.tried.map((t, i) => ({ name: `AI ${i + 1}`, ok: t.ok, reason: t.reason })),
+    // 점검 정보(어느 순서가 왜 실패했는지)는 서버 환경변수 GILJABI_DEBUG=1 일 때만 보낸다. 기본은 보내지 않는다(README 참고)
+    debug: process.env.GILJABI_DEBUG === '1' ? { tried: ai.tried.map((t, i) => ({ name: `AI ${i + 1}`, ok: t.ok, reason: t.reason })) } : undefined,
     crisisWord,
   });
 }

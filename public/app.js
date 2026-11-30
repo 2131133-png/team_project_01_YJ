@@ -36,8 +36,8 @@ const QUESTIONS = {
   fakePost: { q: '판매 글이 수상했던 점이 있었나요?', opts: ['남의 사진이었음', '다른 피해 글을 봄', '없음', '모름'] },
 };
 
-const CRISIS_WORDS = ['죽고 싶', '죽고싶', '죽을래', '자살', '자해', '극단적', '살기 싫', '살기싫', '살고 싶지 않', '사라지고 싶', '뛰어내리', '목숨', '끝내고 싶', '다 끝내', '없어지고 싶',
-  '죽어버리', '죽어 버리', '죽을 것 같', '죽을것 같', '죽고만 싶', '죽는 게 낫', '죽는게 낫', '죽어야', '살 의미', '살아갈 의미', '살 자신', '삶을 끝', '못 살겠', '못살겠', '자결', '유서', '생을 마감', '세상을 떠나']; // 서버 api/_lib/rules.js 의 CRISIS_WORDS 와 같게 유지
+// 위기 단어 목록은 서버와 같이 쓰는 한 파일(shared/crisis-words.js)에서 가져온다
+import { hasCrisisWord } from './shared/crisis-words.js';
 
 // ---------- 탭 안 임시 보관(sessionStorage) ----------
 // 새로고침해도 진행 상태가 이어지게 이 기기의 이 탭 안에만 잠시 보관한다(탭을 닫으면 지워진다). 서버나 다른 곳으로 보내지 않는다.
@@ -70,7 +70,6 @@ function readStore() {
 class UserError extends Error {}
 
 const $ = (s) => document.querySelector(s);
-const DEBUG = new URLSearchParams(location.search).has('debug'); // ?debug 면 AI 기술 정보 표시
 const log = $('#log');
 const state = {
   facts: Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? '없음' : '모름'])),
@@ -85,6 +84,8 @@ const state = {
   resultNode: null,  // 결과 카드(고친 값으로 다시 안내받을 때 이 뒤를 치운다)
   aiNote: '',
   busy: false,
+  unsaved: false,    // 정리표를 적고 아직 내려받지 않음(창을 닫거나 처음부터 다시 할 때 경고)
+  confirmed: false,  // 결과 직전 「이렇게 정리했어요」 확인을 마침
 };
 
 // ---------- 공통 ----------
@@ -116,16 +117,37 @@ function scrollBelowSticky(node) {
   const y = node.getBoundingClientRect().top + window.scrollY - top - 12;
   window.scrollTo({ top: Math.max(0, y), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
+// 새 질문이나 확인 카드가 나타나면 키보드·화면 읽기 사용자가 그 자리에서 이어갈 수 있게 포커스를 옮긴다.
+// 글을 쓰는 중(입력칸에 포커스가 있을 때)에는 빼앗지 않는다
+function focusNew(node) {
+  const a = document.activeElement;
+  if (a && a !== document.body && !a.disabled && !log.contains(a) && a.id === 'input') return;
+  node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+}
 function bot(text) { const m = el('div', { class: 'msg bot' }, text); log.append(m); scrollEnd(m); return m; }
 function user(text) { const m = el('div', { class: 'msg user' }, text); log.append(m); scrollEnd(m); }
 function botWide(node) { const m = el('div', { class: 'msg bot wide' }, node); log.append(m); scrollEnd(m); return m; }
 let toastTimer;
 function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), 2600); }
 async function copy(text) { try { await navigator.clipboard.writeText(text); toast('복사했어요'); } catch { toast('복사하지 못했어요. 직접 선택해 복사하세요'); } }
+// 링크는 https: 와 tel: 로 시작하는 것만 쓴다(javascript: 같은 값이나 빈 값은 버튼으로 만들지 않는다)
+const safeHref = (h) => { const v = typeof h === 'string' ? h.trim() : ''; return /^(https:\/\/|tel:\d)/i.test(v) ? v : null; };
+const HELP_FALLBACK = '온라인피해 365센터(☎142-235)에 문의해 주세요.';
+
+// 서버 호출에는 시간 제한을 둔다(응답이 안 오면 화면이 영원히 잠기지 않게). 초과하면 e.timeout 이 true 인 오류를 던진다
+const REQUEST_TIMEOUT_MS = 20000;
 async function post(url, body) {
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) throw new Error(`서버 오류 ${r.status}`);
-  return r.json();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+    if (!r.ok) throw new Error('server');
+    return await r.json();
+  } catch (e) {
+    if (ctl.signal.aborted) { const t = new Error('timeout'); t.timeout = true; throw t; }
+    throw e;
+  } finally { clearTimeout(timer); }
 }
 
 // ---------- 사실 장부(시그니처) ----------
@@ -133,11 +155,9 @@ const prevLedger = {};
 function renderLedger() {
   const dl = $('#ledger');
   dl.replaceChildren();
-  let known = 0;
   for (const [k, f] of Object.entries(FIELDS)) {
     const v = state.facts[k];
     const unknown = v === '모름' || (k === 'crisis' && v === '없음');
-    if (!unknown || k === 'crisis') known += k === 'crisis' ? 1 : 1;
     const dd = el('dd', { class: [unknown ? 'unknown' : '', k === 'crisis' && v === '있음' ? 'alert' : '', prevLedger[k] !== undefined && prevLedger[k] !== v ? 'fresh' : ''].join(' ') }, k === 'crisis' && v === '없음' ? '감지 안 됨' : v);
     dl.append(el('div', { class: 'item' }, el('dt', {}, f.label), dd));
     prevLedger[k] = v;
@@ -172,18 +192,21 @@ function setStage(n, { reset = false, sheet = true } = {}) {
 }
 
 // ---------- 위기 ----------
-function hasCrisisWord(t) { const s = t.replace(/\s+/g, ' '); return CRISIS_WORDS.some((w) => s.includes(w)); }
 function crisisBox() {
   return el('section', { class: 'crisis', role: 'alert' },
     el('h3', {}, '많이 힘드시죠. 먼저 이야기를 들어 줄 곳이 있어요'),
     el('p', {}, '자살예방 상담전화 109는 24시간 연결돼요. 통화한 뒤에도 원하시면 피해 상황 정리를 이어서 도와 드릴게요.'),
     el('a', { class: 'btn primary', href: 'tel:109' }, '☎ 109 전화하기'));
 }
-// 위쪽 고정 상자는 한 번만 만들고, inline 이면 지금 보고 있는 대화 아래에도 바로 띄운다(아래에서 쓰는 중에도 보이게)
-function showCrisis({ inline = false, scroll = true } = {}) {
-  if (!$('#crisisSlot').childElementCount) $('#crisisSlot').append(crisisBox());
-  if (inline) { botWide(crisisBox()); return; }
-  if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+// 109 안내 상자는 대화 안에 하나만 만든다. 이미 떠 있으면 새로 만들지 않고 그 상자로 스크롤·포커스만 옮긴다
+function showCrisis({ scroll = true } = {}) {
+  let box = log.querySelector('.crisis');
+  if (!box) { const m = botWide(crisisBox()); box = m.querySelector('.crisis'); }
+  if (scroll) {
+    const h = box.querySelector('h3');
+    scrollBelowSticky(box.closest('.msg') || box);
+    if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  }
 }
 
 // ---------- 질문 ----------
@@ -229,7 +252,7 @@ function ask(key) {
   state.pending = key;
   state.asked.add(key);
   const { q, opts, field = key } = QUESTIONS[key];
-  bot(q);
+  focusNew(bot(q));
   let nav;
   choiceRow(opts, (value, label) => {
     nav.remove();
@@ -269,13 +292,19 @@ function next() {
 async function onText(text) {
   user(text);
   const crisisNow = hasCrisisWord(text);
-  if (crisisNow) { state.facts.crisis = '있음'; showCrisis({ inline: true }); renderLedger(); }
+  if (crisisNow) { state.facts.crisis = '있음'; showCrisis(); renderLedger(); }
   // 결과가 나온 뒤의 글은 새 사건이 아니라 궁금한 점으로 보고 답한다. 위기 표현이 있으면 AI 에 보내지 않고 109 안내만 한다
   if (state.result && !state.result.crisis) return crisisNow ? undefined : answerQuestion(text);
+  // 위기 표현이 든 글은 AI 로 보내지 않는다(/api/ask·/api/extract 모두). 109 안내를 먼저 보이고, 원하시면 버튼 질문으로 이어서 진행한다
+  if (crisisNow) {
+    bot('109 안내를 먼저 띄워 두었어요. 쓰신 글은 정리하지 않고, 원하시면 피해 상황 정리를 버튼으로 이어서 도와 드릴게요.');
+    choiceRow([['go', '버튼으로 이어서 정리하기']], () => { state.buttonMode = true; next(); });
+    return;
+  }
   // 보내자마자 「정리하고 있어요…」를 보여 준다(첫 응답이 늦어도 화면이 멈춘 것처럼 보이지 않게). 대화 영역(aria-live)에 있어 화면 읽기 프로그램도 읽는다
   const wait = bot('정리하고 있어요…');
   // 결과 전: 인사·감사·감정만 고정 문구로 받고, 사건 설명이면 그대로 정리한다(서버 api/ask.js 의 stage 'pre')
-  if (!crisisNow) {
+  {
     try {
       const d = await post('/api/ask', { question: text, facts: state.facts, stage: 'pre' });
       if (d.kind !== 'event') {
@@ -285,11 +314,15 @@ async function onText(text) {
         return;
       }
       if (d.prefix) log.insertBefore(el('div', { class: 'msg bot' }, d.prefix), wait); // 공감 한 줄은 상태 표시 앞에 둔다
-    } catch { /* 못 받으면 사건 설명으로 보고 이어간다 */ }
+    } catch (e) {
+      // 서버가 아예 응답하지 않으면(시간 초과) 정리 요청도 같을 것이므로 바로 안내하고 버튼 질문으로 이어 간다
+      if (e?.timeout) { wait.remove(); bot('잠시 연결이 안 돼요. 「버튼으로 답할게요」를 눌러 계속할 수 있어요.'); state.buttonMode = true; return next(); }
+      /* 그 밖의 오류는 사건 설명으로 보고 이어간다 */
+    }
   }
   let data;
   try { data = await post('/api/extract', { text }); }
-  catch { wait.remove(); bot('잠시 문제가 생겼어요. 버튼으로 이어서 여쭤볼게요.'); state.buttonMode = true; return next(); }
+  catch (e) { wait.remove(); bot(e?.timeout ? '잠시 연결이 안 돼요. 버튼으로 이어서 여쭤볼게요.' : '잠시 문제가 생겼어요. 버튼으로 이어서 여쭤볼게요.'); state.buttonMode = true; return next(); }
   wait.remove();
 
   // 이미 아는 값은 '모름'으로 덮지 않는다
@@ -298,7 +331,9 @@ async function onText(text) {
     else if (v !== '모름') state.facts[k] = v;
   }
   renderLedger();
-  const why = data.tried.filter((t) => !t.ok).map((t) => `${t.name}: ${t.reason}`).join(' · ');
+  // 점검 표시는 서버가 점검 정보(debug)를 보낸 경우에만 나온다(서버 환경변수로만 켜진다. 주소에 붙여서는 켜지지 않는다)
+  const DEBUG = Boolean(data.debug);
+  const why = DEBUG ? data.debug.tried.filter((t) => !t.ok).map((t) => `${t.name}: ${t.reason}`).join(' · ') : '';
   // 화면·내보내기 문구에는 AI 이름·모델명을 드러내지 않고 범용 표기만 쓴다
   state.aiNote = 'AI 활용';
   if (DEBUG) {
@@ -313,7 +348,7 @@ async function onText(text) {
   }
 
   if (state.facts.crisis === '있음') {
-    showCrisis({ scroll: false }); // 글에서 감지된 경우 대화 아래에 이미 띄웠으므로 화면을 위로 끌고 가지 않는다
+    showCrisis({ scroll: false }); // 서버가 위기 표현을 찾은 경우: 상자가 이미 있으면 새로 만들지 않는다
     bot('109 안내를 먼저 띄워 두었어요. 원하시면 피해 상황 정리를 이어서 도와 드릴게요.');
     choiceRow([['go', '이어서 정리하기']], () => understood());
     return;
@@ -335,9 +370,9 @@ async function answerQuestion(text, faqId) {
     const d = await post('/api/ask', { question: text, facts: state.facts, stage: 'post', faqId });
     wait.remove();
     showReply(d);
-  } catch {
+  } catch (e) {
     wait.remove();
-    bot('잠시 문제가 생겼어요. 조금 뒤 다시 시도하거나 365센터 ☎142-235로 문의해 주세요.');
+    bot(`${e?.timeout ? '잠시 연결이 안 돼요.' : '잠시 문제가 생겼어요.'} 조금 뒤 다시 시도하거나 365센터 ☎142-235로 문의해 주세요.`);
   }
 }
 
@@ -345,10 +380,13 @@ async function answerQuestion(text, faqId) {
 function showReply(d) {
   bot(d.answer);
   if (d.links?.length) {
-    const box = el('div', { class: 'quick-links' }, d.links.map((o) => el('div', { class: 'quick' },
-      el('a', { class: 'btn outlined', href: o.tel ? `tel:${o.tel.replace(/[^0-9]/g, '')}` : o.href, ...(o.tel ? {} : { target: '_blank', rel: 'noopener' }) },
-        `${o.name}${o.tel ? ` ☎${o.tel}` : ''}`),
-      o.note ? el('span', { class: 'quick-note' }, o.note) : null)));
+    const box = el('div', { class: 'quick-links' }, d.links.map((o) => {
+      const href = safeHref(o.tel ? `tel:${String(o.tel).replace(/[^0-9]/g, '')}` : o.href);
+      if (!href) return el('div', { class: 'quick' }, el('span', { class: 'quick-note' }, `${o.name}: ${HELP_FALLBACK}`)); // 쓸 수 없는 링크는 버튼 대신 안내
+      return el('div', { class: 'quick' },
+        el('a', { class: 'btn outlined', href, ...(o.tel ? {} : { target: '_blank', rel: 'noopener' }) }, `${o.name}${o.tel ? ` ☎${o.tel}` : ''}`),
+        o.note ? el('span', { class: 'quick-note' }, o.note) : null);
+    }));
     botWide(box);
   }
   if (d.notice) log.append(el('p', { class: 'meta' }, d.notice));
@@ -386,6 +424,7 @@ function understood(final = false) {
       : '틀린 칸은 고쳐 주세요. 「모름」인 칸은 버튼으로 다시 여쭤볼게요.'),
     summary, unknown.length ? el('p', { class: 'understood-unk' }, '아직 모르는 칸') : null, unknown.length ? openGrid : null, fix, btn);
   botWide(box);
+  focusNew(box.querySelector('h3'));
   const nav = final ? navRow() : null;
   btn.addEventListener('click', () => {
     nav?.remove();
@@ -403,10 +442,10 @@ function understood(final = false) {
 async function classifyNow() {
   let r;
   try { r = await post('/api/classify', { facts: state.facts }); }
-  catch { return bot('잠시 문제가 생겼어요. 조금 뒤 다시 시도하거나 365센터 ☎142-235로 문의해 주세요.'); }
+  catch (e) { return bot(`${e?.timeout ? '잠시 연결이 안 돼요.' : '잠시 문제가 생겼어요.'} 조금 뒤 다시 시도하거나 365센터 ☎142-235로 문의해 주세요.`); }
   state.result = r;
   persist();
-  if (r.crisis) showCrisis();
+  if (r.crisis) showCrisis({ scroll: false });
   const g = r.guide;
   const isFraud = r.result === 'fraud';
   // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 준다.
@@ -425,7 +464,7 @@ async function classifyNow() {
       el('p', {}, g.steps[0])) : null,
     whyBox(r),
     g.steps.length > 1 ? el('h4', { class: 'then-label' }, hasNext ? '그다음 할 일(자세한 방법은 아래 단계에)' : '그다음 할 일') : null, steps,
-    el('div', { class: 'orgs' }, g.orgs.map((o) => el('div', { class: 'org' }, el('b', {}, o.name), o.link ? el('a', { href: o.link, target: '_blank', rel: 'noopener' }, o.how) : el('span', {}, o.how)))),
+    el('div', { class: 'orgs' }, g.orgs.map((o) => el('div', { class: 'org' }, el('b', {}, o.name), safeHref(o.link) ? el('a', { href: safeHref(o.link), target: '_blank', rel: 'noopener' }, o.how) : el('span', {}, o.how)))),
     el('p', { class: 'disclaimer' }, '※ 이 안내는 법적 판단이 아닙니다. 사기 여부는 수사기관이, 분쟁은 조정 기관이 판단해요.'),
   );
   const resultMsg = botWide(box);
@@ -528,7 +567,7 @@ function sheetText(r, v, files = []) {
   const orgs = g.orgs.map((o, i) => `${'①②③④⑤'[i]} ${o.name} : ${o.how}${o.link ? ` ${o.link.replace(/^https?:\/\//, '')}` : ''}`);
   const tl = val(v.timeline).split('\n').map((s) => `   - ${s}`).join('\n');
   return [
-    line, '[온라인피해365센터] 중고거래 피해 제출용 증거 정리표', line,
+    line, '[중고거래 피해 대응 길잡이 · 시제품] 중고거래 피해 제출용 증거 정리표', line,
     `작성일시 : ${stamp()} (중고거래 피해 대응 길잡이)`, '',
     `1. 진단 결과 : ${g.label} (이유: ${r.ruleText})`, '',
     '2. 사건 타임라인', tl, '',
@@ -567,18 +606,24 @@ function timelineAdder(textarea) {
 }
 
 // ---------- 내려받기 도우미(PDF·ZIP은 필요할 때만 라이브러리를 불러온다) ----------
+// PDF·ZIP 도구는 외부 주소 대신 저장소 안(public/vendor/)의 공식 배포 파일을 그대로 쓴다(수정하지 않음).
+// 출처: cdnjs 공식 배포본. integrity 는 cdnjs 가 공개한 SRI(sha512) 값이며, 내려받은 파일의 해시와 같음을 확인했다.
+//  - html2canvas 1.4.1  https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js
+//  - jsPDF 2.5.1        https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js
+//  - JSZip 3.10.1       https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
 const LIBS = {
-  html2canvas: 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
-  jspdf: 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-  jszip: 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
+  html2canvas: { src: 'vendor/html2canvas.min.js', integrity: 'sha512-BNaRQnYJYiPSqHHDb58B0yaPfCu+Wgds8Gp/gU33kqBtgNS4tSPHuGibyoeqMV/TJlSKda6FXzoEyYGjTe+vXA==', fail: 'PDF를 만들지 못했어요. .txt로 받아 주세요' },
+  jspdf: { src: 'vendor/jspdf.umd.min.js', integrity: 'sha512-qZvrmS2ekKPF2mSznTQsxqPgnpkI4DNTlrdUmTzrDgektczlKNRRhy5X5AAOnx5S09ydFYWWNSfcEqDTTHgtNA==', fail: 'PDF를 만들지 못했어요. .txt로 받아 주세요' },
+  jszip: { src: 'vendor/jszip.min.js', integrity: 'sha512-XMVd28F1oH/O71fzwBnV7HucLxVwtxf26XV8P4wPk26EDxuGZ91N8bsOttmnomcCD3CS5ZMRL50H0GgOHvegtg==', fail: 'ZIP을 만들지 못했어요. .txt로 받아 주세요' },
 };
 const libLoads = {};
 function loadLib(name) {
   libLoads[name] ||= new Promise((resolve, reject) => {
-    const s = el('script', { src: LIBS[name] });
-    s.onload = resolve;
-    s.onerror = () => { delete libLoads[name]; reject(new UserError('내려받기 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요')); };
-    document.head.append(s);
+    const lib = LIBS[name];
+    const sc = el('script', { src: lib.src, integrity: lib.integrity, crossorigin: 'anonymous' });
+    sc.onload = resolve;
+    sc.onerror = () => { delete libLoads[name]; reject(new UserError(lib.fail)); };
+    document.head.append(sc);
   });
   return libLoads[name];
 }
@@ -598,7 +643,7 @@ function pdfNode(r, v, files) {
   const orgs = g.orgs.map((o, i) => line(`${'①②③④⑤'[i]} ${o.name} : ${o.how}${o.link ? ` (${o.link.replace(/^https?:\/\//, '')})` : ''}`));
   return el('div', { style: 'position:fixed;left:-10000px;top:0;width:794px;padding:0 44px;box-sizing:border-box;background:#fff;color:#000;font-family:var(--font);' },
     el('header', { style: 'padding-top:4px;margin-bottom:14px;' },
-      el('p', { style: 'font-size:12px;color:#666;margin:0;' }, '온라인피해 365센터 · 중고거래 피해 대응 길잡이'),
+      el('p', { style: 'font-size:12px;color:#666;margin:0;' }, '중고거래 피해 대응 길잡이 · 시제품(공식 서비스 아님)'),
       el('h1', { style: 'font-size:22px;margin:2px 0 4px;' }, '증거 정리표'),
       el('p', { style: 'font-size:12px;color:#666;margin:0;' }, `작성일시 ${stamp()}`)),
     sec('1. 진단 결과', line(`${g.label}`), line(`이유: ${r.ruleText}`)),
@@ -695,6 +740,14 @@ function applySheetValues(v) {
   return any;
 }
 
+function fieldError(input, msg) {
+  let p = input.parentElement.querySelector('.field-error');
+  if (!msg) { p?.remove(); input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); return; }
+  if (!p) { p = el('p', { class: 'field-error', id: `${input.id}-err` }); input.after(p); }
+  p.textContent = msg;
+  input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', p.id);
+}
+
 function sheetBox(r) {
   const grid = el('div', { class: 'fact-grid' });
   const inputs = {};
@@ -707,12 +760,23 @@ function sheetBox(r) {
     field.append(input);
     grid.append(field);
   }
+  // 입력 형식 확인: 금액은 숫자만, 연락처는 숫자·하이픈만 받고, 잘못 넣으면 칸 아래에 한 줄로 알린다
+  inputs.amount.addEventListener('input', () => {
+    if (formatting) return;
+    const v = inputs.amount.value, c = v.replace(/[^\d,\s원]/g, '');
+    if (c !== v) { inputs.amount.value = c; fieldError(inputs.amount, '금액은 숫자로만 적어 주세요. 예: 30000'); } else fieldError(inputs.amount, '');
+  });
+  inputs.phone.addEventListener('input', () => {
+    const v = inputs.phone.value, c = v.replace(/[^\d\-●]/g, ''); // ●: 새로고침 뒤 복원 때 가려 둔 숫자
+    if (c !== v) { inputs.phone.value = c; fieldError(inputs.phone, '연락처는 숫자와 하이픈(-)만 적어 주세요.'); } else fieldError(inputs.phone, '');
+  });
   // 피해 금액: 숫자만 넣으면 30,000원 처럼 바꿔 준다(입력칸을 벗어날 때)
+  let formatting = false; // 글자를 정리하는 중에 보낸 input 이벤트가 방금 띄운 안내를 지우지 않게
   inputs.amount.addEventListener('blur', () => {
     const digits = inputs.amount.value.replace(/[^\d]/g, '');
-    if (!digits || /[가-힣a-zA-Z]/.test(inputs.amount.value.replace(/원/g, ''))) return; // 설명을 섞어 쓴 경우는 그대로
+    if (!digits) return;
     inputs.amount.value = `${Number(digits).toLocaleString('ko-KR')}원`;
-    inputs.amount.dispatchEvent(new Event('input'));
+    formatting = true; inputs.amount.dispatchEvent(new Event('input')); formatting = false;
   });
 
   const pre = el('pre', { 'aria-label': '정리표 미리보기' });
@@ -885,7 +949,10 @@ function nextBox(r) {
       s.photoLink ? el('p', { class: 'prep-link' }, '증거 사진은 위 증거 정리표 카드에서 올릴 수 있어요. ', el('button', { class: 'btn outlined', type: 'button', onclick: goPhotoInput }, '사진 올리는 곳으로 가기')) : null,
       s.tip ? el('p', { class: 'prep-tip' }, s.tip) : null,
       !s.action ? null
-        : s.action.href ? el('a', { class: 'btn primary', href: s.action.href, ...(s.action.href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {}) }, s.action.label)
+        : 'href' in s.action
+          ? (safeHref(s.action.href)
+            ? el('a', { class: 'btn primary', href: safeHref(s.action.href), ...(s.action.href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {}) }, s.action.label)
+            : el('p', { class: 'prep-tip' }, HELP_FALLBACK)) // 링크 값이 없거나 쓸 수 없으면 눌러도 반응 없는 버튼 대신 안내
         : el('button', { class: 'btn primary', type: 'button', onclick: s.action.onclick }, s.action.label)));
     return li;
   }));
@@ -1006,7 +1073,7 @@ function resetAll() {
   clearStore();
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? '없음' : '모름']));
   state.asked = new Set(); state.buttonMode = false; state.pending = null; state.result = null; state.resultNode = null; state.downloadSheet = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
-  log.replaceChildren(); $('#crisisSlot').replaceChildren();
+  log.replaceChildren();
   $('#suggest').replaceChildren(); $('#suggest').hidden = true; $('#input').placeholder = PLACEHOLDER_START; $('#input').rows = 2;
   renderLedger(); start();
 }
@@ -1140,6 +1207,24 @@ window.addEventListener('beforeunload', (e) => {
   e.preventDefault();
   e.returnValue = '';
 });
+
+// 위쪽 고정 영역(머리줄·단계 띠)의 실제 높이를 CSS 변수로 알려 준다.
+// 큰 글씨 모드(글자 크기 키움)나 좁은 화면에서 높이가 달라져도 그 아래 고정 요소·스크롤 여백이 어긋나지 않게 한다
+function syncStickyVars() {
+  const root = document.documentElement.style;
+  const top = $('.top'), steps = $('#steps');
+  if (top) root.setProperty('--top-h', `${top.getBoundingClientRect().height}px`);
+  if (steps) root.setProperty('--steps-h', `${steps.getBoundingClientRect().height}px`);
+}
+if ('ResizeObserver' in window) { const ro = new ResizeObserver(syncStickyVars); ro.observe($('.top')); ro.observe($('#steps')); }
+window.addEventListener('resize', syncStickyVars);
+syncStickyVars();
+document.fonts?.ready.then(syncStickyVars);
+
+// 인쇄: 정리표 카드만 A4 로 나오게 한다(style.css 의 @media print). 입력칸이 접혀 있으면 값이 안 찍히므로 인쇄 직전에 펼치고, 끝나면 되돌린다
+let foldedBefore = [];
+window.addEventListener('beforeprint', () => { foldedBefore = [...document.querySelectorAll('.sheet-fold')].filter((d) => !d.open); foldedBefore.forEach((d) => (d.open = true)); });
+window.addEventListener('afterprint', () => { foldedBefore.forEach((d) => (d.open = false)); foldedBefore = []; });
 
 // 같은 탭에서 새로고침한 경우 하던 내용을 이어서 보여 준다(탭 안 임시 보관에서만 읽는다)
 const saved = readStore();

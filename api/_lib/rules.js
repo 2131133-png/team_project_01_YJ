@@ -11,18 +11,9 @@ export const FIELDS = {
   product:   { label: '상품 종류', values: ['실물', '비실물(쿠폰·상품권·티켓)', '모름'] },
 };
 
-// 위기 단어 목록(초안) — 팀이 4단계 시험 뒤 고친다. 하나라도 걸리면 '있음'
-export const CRISIS_WORDS = [
-  '죽고 싶', '죽고싶', '죽을래', '자살', '자해', '극단적', '살기 싫', '살기싫', '살고 싶지 않',
-  '사라지고 싶', '뛰어내리', '목숨', '끝내고 싶', '다 끝내', '없어지고 싶',
-  '죽어버리', '죽어 버리', '죽을 것 같', '죽을것 같', '죽고만 싶', '죽는 게 낫', '죽는게 낫', '죽어야', '살 의미', '살아갈 의미', '살 자신', '삶을 끝', '못 살겠', '못살겠', '자결', '유서', '생을 마감', '세상을 떠나',
-];
-// 「힘들다」처럼 평범하게 자주 쓰는 말은 단독으로는 넣지 않는다(오작동 방지). 타인을 해치겠다는 표현은 따로 정한 뒤 추가한다.
-
-export function hasCrisisWord(text = '') {
-  const t = String(text).replace(/\s+/g, ' ');
-  return CRISIS_WORDS.some((w) => t.includes(w));
-}
+// 위기 단어 목록은 화면과 같이 쓰도록 public/shared/crisis-words.js 한 곳에 둔다
+import { CRISIS_WORDS, hasCrisisWord } from '../../public/shared/crisis-words.js';
+export { CRISIS_WORDS, hasCrisisWord };
 
 export function emptyFacts() {
   return Object.fromEntries(Object.entries(FIELDS).map(([k, f]) => [k, k === 'crisis' ? '없음' : '모름']));
