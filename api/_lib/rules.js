@@ -39,27 +39,28 @@ export function cleanFacts(raw = {}) {
 }
 
 const RULES = [
-  { no: 1, when: (f) => f.receipt === '전혀 다른 물건이 옴', result: 'fraud', text: '전혀 다른 물건이 옴' },
-  { no: 2, when: (f) => f.fakePost === '남의 사진이었음', result: 'fraud', text: '판매 글 사진이 남의 사진이었음' },
-  { no: 3, when: (f) => f.fakePost === '다른 피해 글을 봄', result: 'fraud', text: '같은 판매자의 다른 피해 글을 봄' },
-  { no: 4, when: (f) => f.receipt === '못 받음' && f.contact === '답 없음·차단', result: 'fraud', text: '물건을 못 받았고 판매자가 답이 없거나 차단함' },
-  { no: 5, when: (f) => f.receipt === '못 받음' && f.contact === '판매 글·계정 사라짐', result: 'fraud', text: '물건을 못 받았고 판매 글·계정이 사라짐' },
-  { no: 6, when: (f) => f.receipt === '쿠폰·번호가 이미 사용됨·없음', result: 'fraud', text: '받은 쿠폰·번호가 이미 사용됐거나 없음' },
-  { no: 7, when: (f) => f.receipt === '설명과 상태가 다름' && f.contact === '연락됨', result: 'dispute', text: '물건이 설명과 다르고 판매자와 연락됨' },
-  { no: 8, when: (f) => f.receipt === '배송 중 파손' && f.contact === '연락됨', result: 'dispute', text: '배송 중 파손됐고 판매자와 연락됨' },
+  { no: 1, uses: ['receipt'], when: (f) => f.receipt === '전혀 다른 물건이 옴', result: 'fraud', text: '전혀 다른 물건이 옴' },
+  { no: 2, uses: ['fakePost'], when: (f) => f.fakePost === '남의 사진이었음', result: 'fraud', text: '판매 글 사진이 남의 사진이었음' },
+  { no: 3, uses: ['fakePost'], when: (f) => f.fakePost === '다른 피해 글을 봄', result: 'fraud', text: '같은 판매자의 다른 피해 글을 봄' },
+  { no: 4, uses: ['receipt', 'contact'], when: (f) => f.receipt === '못 받음' && f.contact === '답 없음·차단', result: 'fraud', text: '물건을 못 받았고 판매자가 답이 없거나 차단함' },
+  { no: 5, uses: ['receipt', 'contact'], when: (f) => f.receipt === '못 받음' && f.contact === '판매 글·계정 사라짐', result: 'fraud', text: '물건을 못 받았고 판매 글·계정이 사라짐' },
+  { no: 6, uses: ['receipt'], when: (f) => f.receipt === '쿠폰·번호가 이미 사용됨·없음', result: 'fraud', text: '받은 쿠폰·번호가 이미 사용됐거나 없음' },
+  { no: 7, uses: ['receipt', 'contact'], when: (f) => f.receipt === '설명과 상태가 다름' && f.contact === '연락됨', result: 'dispute', text: '물건이 설명과 다르고 판매자와 연락됨' },
+  { no: 8, uses: ['receipt', 'contact'], when: (f) => f.receipt === '배송 중 파손' && f.contact === '연락됨', result: 'dispute', text: '배송 중 파손됐고 판매자와 연락됨' },
 ];
 
+// uses: 그 규칙이 판단에 쓴 칸(화면의 「왜 이렇게 안내했나요?」에 사용자가 고른 값과 함께 보여 준다)
 // 순서: 위기(별도 상자) → 범위 밖 → 규칙 1~8 → 판단 어려움
 export function classify(facts) {
   const f = cleanFacts(facts);
   const crisis = f.crisis === '있음';
-  if (f.situation === '착오송금') return { crisis, result: 'out', variant: 'mistransfer', rule: null, ruleText: '계좌번호나 금액을 잘못 입력해 송금함(서비스 범위 밖)' };
-  if (f.situation === '보이스피싱 등 다른 피해') return { crisis, result: 'out', variant: 'phishing', rule: null, ruleText: '보이스피싱 등 다른 피해(서비스 범위 밖)' };
+  if (f.situation === '착오송금') return { crisis, result: 'out', variant: 'mistransfer', rule: null, uses: ['situation'], ruleText: '계좌번호나 금액을 잘못 입력해 송금함(서비스 범위 밖)' };
+  if (f.situation === '보이스피싱 등 다른 피해') return { crisis, result: 'out', variant: 'phishing', rule: null, uses: ['situation'], ruleText: '보이스피싱 등 다른 피해(서비스 범위 밖)' };
   if (f.situation === '중고거래 피해') {
     const hit = RULES.find((r) => r.when(f));
-    if (hit) return { crisis, result: hit.result, rule: hit.no, ruleText: hit.text };
+    if (hit) return { crisis, result: hit.result, rule: hit.no, uses: hit.uses, ruleText: hit.text };
   }
-  return { crisis, result: 'unclear', rule: null, ruleText: '지금 알려 주신 내용만으로는 사기인지 분쟁인지 가리기 어려움' };
+  return { crisis, result: 'unclear', rule: null, uses: [], ruleText: '지금 알려 주신 내용만으로는 사기인지 분쟁인지 가리기 어려움' };
 }
 
 // 분류 전에 아직 모르는 항목(되물을 순서). 가짜 판매 글 정황은 되묻지 않는다
