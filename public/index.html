@@ -55,7 +55,7 @@
         </ul>
       </section>
 
-      <section class="card ledger" aria-live="polite">
+      <section class="card ledger">
         <div class="ledger-head">
           <h2>6칸만 채우면 돼요</h2>
           <span id="ledgerCount" class="ledger-count">0 / 6칸</span>
@@ -83,10 +83,22 @@
           <textarea id="input" rows="2" maxlength="1000" placeholder="예: 이어폰 산다고 15만 원 보냈는데 판매자가 답이 없어요"></textarea>
           <button class="btn primary" type="submit" id="sendBtn">보내기</button>
         </form>
-        <p class="composer-note">보낸 문장의 계좌번호·전화번호는 가린 뒤 AI에 전달돼요. 저장하지 않아요.</p>
+        <p class="char-count" id="charCount" hidden></p>
+        <p class="composer-note">보낸 문장의 계좌번호·전화번호는 가린 뒤 AI에 전달돼요. 글 원문은 저장하지 않아요.</p>
       </div>
     </main>
   </div>
+
+  <!-- 처음부터 다시: 정리표를 채워 두었으면 지워지기 전에 묻는다(Tab·Esc 로 쓸 수 있는 사이트 안 대화 상자) -->
+  <dialog id="restartDialog" class="popup" aria-labelledby="restartTitle">
+    <h2 id="restartTitle">처음부터 다시 할까요?</h2>
+    <p class="popup-desc" id="restartMsg">작성한 정리표가 지워져요. 먼저 내려받을까요?</p>
+    <div class="row restart-actions">
+      <button class="btn primary" type="button" id="restartDownload" autofocus>정리표 PDF 내려받기</button>
+      <button class="btn outlined" type="button" id="restartGo">그래도 다시 시작</button>
+      <button class="btn ghost" type="button" id="restartCancel">취소</button>
+    </div>
+  </dialog>
 
   <dialog id="agentDialog" class="popup">
     <h2>365센터 상담원 연결</h2>

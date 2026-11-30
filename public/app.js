@@ -39,6 +39,36 @@ const QUESTIONS = {
 const CRISIS_WORDS = ['죽고 싶', '죽고싶', '죽을래', '자살', '자해', '극단적', '살기 싫', '살기싫', '살고 싶지 않', '사라지고 싶', '뛰어내리', '목숨', '끝내고 싶', '다 끝내', '없어지고 싶',
   '죽어버리', '죽어 버리', '죽을 것 같', '죽을것 같', '죽고만 싶', '죽는 게 낫', '죽는게 낫', '죽어야', '살 의미', '살아갈 의미', '살 자신', '삶을 끝', '못 살겠', '못살겠', '자결', '유서', '생을 마감', '세상을 떠나']; // 서버 api/_lib/rules.js 의 CRISIS_WORDS 와 같게 유지
 
+// ---------- 탭 안 임시 보관(sessionStorage) ----------
+// 새로고침해도 진행 상태가 이어지게 이 기기의 이 탭 안에만 잠시 보관한다(탭을 닫으면 지워진다). 서버나 다른 곳으로 보내지 않는다.
+// 넣는 것: 정리한 사실 칸, 진행 단계, 정리표 칸(계좌·전화번호는 숫자를 가려서). 넣지 않는 것: 이용자가 쓴 원문 글, 증거 사진.
+const STORE_KEY = 'gilzabi.tab.v1';
+const maskDigits = (v) => String(v).replace(/\d/g, '●');
+const maskText = (v) => String(v)
+  .replace(/\d{6}-?[1-4]\d{6}/g, '[가림]').replace(/01[016789][- ]?\d{3,4}[- ]?\d{4}/g, '[전화번호]')
+  .replace(/\d{2,6}(-\d{2,6}){1,3}/g, '[번호]').replace(/\d{10,}/g, '[번호]');
+let storeOff = false;
+function persist() {
+  if (storeOff) return;
+  try {
+    const touched = Object.entries(state.facts).some(([k, v]) => (k === 'crisis' ? v === '있음' : v !== '모름'));
+    if (!touched && !state.result) { sessionStorage.removeItem(STORE_KEY); return; }
+    const sheet = {};
+    for (const k of ['timeline', 'amount', 'app', 'account', 'phone']) {
+      const i = document.getElementById(`s-${k}`);
+      if (i?.value) sheet[k] = k === 'account' || k === 'phone' ? maskDigits(i.value) : maskText(i.value);
+    }
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, facts: state.facts, asked: [...state.asked], buttonMode: state.buttonMode, confirmed: state.confirmed, aiNote: state.aiNote, stage: state.stage, hasResult: Boolean(state.result), sheet }));
+  } catch { /* 저장소를 못 써도 화면은 그대로 동작한다 */ }
+}
+function clearStore() { try { sessionStorage.removeItem(STORE_KEY); } catch { /* 무시 */ } }
+function readStore() {
+  try { const d = JSON.parse(sessionStorage.getItem(STORE_KEY) || 'null'); return d?.v === 1 && d.facts ? d : null; } catch { return null; }
+}
+
+// 사용자에게 그대로 보여 줘도 되는 오류(우리가 쓴 문장). 그 밖의 오류 원문은 화면에 띄우지 않는다
+class UserError extends Error {}
+
 const $ = (s) => document.querySelector(s);
 const DEBUG = new URLSearchParams(location.search).has('debug'); // ?debug 면 AI 기술 정보 표시
 const log = $('#log');
@@ -52,6 +82,7 @@ const state = {
   onPhotos: null,
   hist: [],          // 「이전 단계」용: 질문·확인 화면이 뜰 때마다 쌓는 되돌릴 지점
   result: null,
+  resultNode: null,  // 결과 카드(고친 값으로 다시 안내받을 때 이 뒤를 치운다)
   aiNote: '',
   busy: false,
 };
@@ -117,6 +148,7 @@ function renderLedger() {
   // 휴대폰용 띠: 같은 내용을 짧게(위기 칸은 109 상자로 따로 보이므로 뺌)
   $('#miniCount').textContent = `${filled} / 6칸`;
   $('#miniBar').style.width = `${(filled / 6) * 100}%`;
+  persist();
   $('#miniList').replaceChildren(...Object.entries(FIELDS).filter(([k]) => k !== 'crisis').map(([k, f]) => {
     const v = state.facts[k];
     return el('div', { class: 'item' }, el('dt', {}, f.label), el('dd', { class: v === '모름' ? 'unknown' : '' }, v));
@@ -240,19 +272,21 @@ async function onText(text) {
   if (crisisNow) { state.facts.crisis = '있음'; showCrisis({ inline: true }); renderLedger(); }
   // 결과가 나온 뒤의 글은 새 사건이 아니라 궁금한 점으로 보고 답한다. 위기 표현이 있으면 AI 에 보내지 않고 109 안내만 한다
   if (state.result && !state.result.crisis) return crisisNow ? undefined : answerQuestion(text);
+  // 보내자마자 「정리하고 있어요…」를 보여 준다(첫 응답이 늦어도 화면이 멈춘 것처럼 보이지 않게). 대화 영역(aria-live)에 있어 화면 읽기 프로그램도 읽는다
+  const wait = bot('정리하고 있어요…');
   // 결과 전: 인사·감사·감정만 고정 문구로 받고, 사건 설명이면 그대로 정리한다(서버 api/ask.js 의 stage 'pre')
   if (!crisisNow) {
     try {
       const d = await post('/api/ask', { question: text, facts: state.facts, stage: 'pre' });
       if (d.kind !== 'event') {
+        wait.remove();
         showReply(d);
         if (d.resume) resumeDiagnosis(); // 질문에 답한 뒤 하던 진단 질문으로 돌아온다
         return;
       }
-      if (d.prefix) bot(d.prefix);
+      if (d.prefix) log.insertBefore(el('div', { class: 'msg bot' }, d.prefix), wait); // 공감 한 줄은 상태 표시 앞에 둔다
     } catch { /* 못 받으면 사건 설명으로 보고 이어간다 */ }
   }
-  const wait = bot('정리하고 있어요…');
   let data;
   try { data = await post('/api/extract', { text }); }
   catch { wait.remove(); bot('잠시 문제가 생겼어요. 버튼으로 이어서 여쭤볼게요.'); state.buttonMode = true; return next(); }
@@ -371,11 +405,17 @@ async function classifyNow() {
   try { r = await post('/api/classify', { facts: state.facts }); }
   catch { return bot('잠시 문제가 생겼어요. 조금 뒤 다시 시도하거나 365센터 ☎142-235로 문의해 주세요.'); }
   state.result = r;
+  persist();
   if (r.crisis) showCrisis();
   const g = r.guide;
   const isFraud = r.result === 'fraud';
-  // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 주고, 아래 목록은 「그다음 할 일」로 1번부터 센다
-  const steps = el('ol', {}, g.steps.slice(1).map((s) => el('li', {}, s)));
+  // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 준다.
+  // 아래 「이제 이렇게 하세요」 단계가 있는 결과는 위쪽 목록을 단계마다 첫 문장만 남긴 짧은 요약으로 두고, 자세한 설명은 아래 단계에만 둔다
+  const hasNext = r.result !== 'out';
+  const firstSentence = (t) => t.split(/(?<=[.!?])\s+/)[0];
+  const steps = hasNext
+    ? el('ul', { class: 'then-list' }, g.steps.slice(1).map((s) => el('li', {}, firstSentence(s))))
+    : el('ol', {}, g.steps.slice(1).map((s) => el('li', {}, s))); // 정리표가 없는 결과(범위 밖)는 이 목록이 전부라 그대로 둔다
   if (isFraud && state.facts.product.startsWith('비실물') && g.nonPhysical) steps.append(el('li', {}, g.nonPhysical));
   const box = el('section', { class: `result ${g.color}` },
     el('span', { class: 'badge' }, g.label),
@@ -383,14 +423,13 @@ async function classifyNow() {
     g.steps[0] ? el('div', { class: 'first-step' },
       el('span', { class: 'first-label' }, '지금 가장 먼저 할 일'),
       el('p', {}, g.steps[0])) : null,
-    el('div', { class: 'why' },
-      el('span', { class: 'why-label' }, '왜 이렇게 안내했나요?'),
-      el('p', {}, r.ruleText)),
-    g.steps.length > 1 ? el('h4', { class: 'then-label' }, '그다음 할 일') : null, steps,
+    whyBox(r),
+    g.steps.length > 1 ? el('h4', { class: 'then-label' }, hasNext ? '그다음 할 일(자세한 방법은 아래 단계에)' : '그다음 할 일') : null, steps,
     el('div', { class: 'orgs' }, g.orgs.map((o) => el('div', { class: 'org' }, el('b', {}, o.name), o.link ? el('a', { href: o.link, target: '_blank', rel: 'noopener' }, o.how) : el('span', {}, o.how)))),
     el('p', { class: 'disclaimer' }, '※ 이 안내는 법적 판단이 아닙니다. 사기 여부는 수사기관이, 분쟁은 조정 기관이 판단해요.'),
   );
   const resultMsg = botWide(box);
+  state.resultNode = resultMsg;
   if (r.result === 'dispute') botWide(draftBox());
   if (r.result !== 'out') {
     // 결과만 읽고 지나치지 않게, 바로 아래에서 증거 정리표를 만들 차례임을 크게 알린다
@@ -408,7 +447,50 @@ async function classifyNow() {
   $('#input').placeholder = '더 궁금한 점을 물어보세요'; $('#input').rows = 1; // 결과 단계: 입력칸을 낮춰 화면을 덜 차지하게
   faqRow(r);
   // 정리표·다음 단계까지 붙은 뒤, 결과 상자 맨 위(라벨·제목)가 위쪽 고정 영역에 가려지지 않게 보여 준다
-  requestAnimationFrame(() => scrollBelowSticky(resultMsg));
+  requestAnimationFrame(() => {
+    scrollBelowSticky(resultMsg);
+    // 결과 카드가 뜨면 화면 읽기 프로그램이 결과 제목부터 읽도록 제목으로 포커스를 옮긴다
+    const h = resultMsg.querySelector('h3');
+    if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  });
+}
+
+// 「왜 이렇게 안내했나요?」: 판단 이유 + 판단에 쓴 칸과 고른 값 + 「모름」으로 남은 칸(고치면 다시 안내)
+function whyBox(r) {
+  const box = el('div', { class: 'why' }, el('span', { class: 'why-label' }, '왜 이렇게 안내했나요?'), el('p', {}, r.ruleText));
+  const used = (r.uses || []).map((k) => [FIELDS[k].label, state.facts[k]]);
+  if (used.length) box.append(el('p', { class: 'why-sub' }, '판단에 쓴 칸'),
+    el('ul', { class: 'why-used' }, used.map(([l, v]) => el('li', {}, el('span', {}, l), el('b', {}, v)))));
+  const unknown = r.result === 'out' ? [] : ['payment', 'receipt', 'contact', 'fakePost', 'product'].filter((k) => state.facts[k] === '모름');
+  if (unknown.length) {
+    box.append(el('p', { class: 'why-sub' }, '「모름」으로 남은 칸 — 이 칸을 알면 안내가 더 정확해져요'));
+    for (const k of unknown) {
+      const row = el('div', { class: 'why-fix' });
+      const open = el('button', { class: 'btn outlined', type: 'button' }, '고치기');
+      open.addEventListener('click', () => {
+        const sel = el('select', { id: `fix-${k}`, 'aria-label': `${FIELDS[k].label} 고르기` }, FIELDS[k].values.filter((v) => v !== '모름').map((v) => el('option', { value: v }, v)));
+        const go = el('button', { class: 'btn primary', type: 'button' }, '이 값으로 다시 안내받기');
+        go.addEventListener('click', () => reclassify(k, sel.value));
+        row.replaceChildren(el('label', { for: `fix-${k}` }, FIELDS[k].label), sel, go);
+        sel.focus();
+      });
+      row.append(el('span', {}, FIELDS[k].label), open);
+      box.append(row);
+    }
+  }
+  return box;
+}
+
+// 고친 값으로 결과를 다시 만든다: 이전 결과 묶음을 치우고, 적어 둔 정리표 칸은 그대로 다시 채운다(사진은 이 화면 메모리에 그대로 있다)
+async function reclassify(key, value) {
+  const keep = rawSheetValues();
+  state.facts[key] = value;
+  renderLedger();
+  if (state.resultNode) { while (log.lastElementChild && log.lastElementChild !== state.resultNode) log.lastElementChild.remove(); state.resultNode.remove(); }
+  photoViews.clear(); state.onPhotos = null; state.result = null; state.resultNode = null;
+  user(`${FIELDS[key].label}: ${value}으로 고쳤어요`);
+  await classifyNow();
+  applySheetValues(keep);
 }
 
 function headline(r) {
@@ -495,7 +577,7 @@ function loadLib(name) {
   libLoads[name] ||= new Promise((resolve, reject) => {
     const s = el('script', { src: LIBS[name] });
     s.onload = resolve;
-    s.onerror = () => { delete libLoads[name]; reject(new Error('내려받기 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요')); };
+    s.onerror = () => { delete libLoads[name]; reject(new UserError('내려받기 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요')); };
     document.head.append(s);
   });
   return libLoads[name];
@@ -597,6 +679,22 @@ function photoPicker(id) {
     input, list);
 }
 
+// 정리표 칸의 현재 값을 읽고(원문 그대로, 화면 안에서만 쓴다) 다시 채운다
+function rawSheetValues() {
+  const o = {};
+  for (const [k] of SHEET_INPUTS) { const i = document.getElementById(`s-${k}`); if (i) o[k] = i.value; }
+  return o;
+}
+function applySheetValues(v) {
+  let any = false;
+  for (const [k] of SHEET_INPUTS) {
+    const i = document.getElementById(`s-${k}`);
+    if (i && v?.[k]) { i.value = v[k]; any = true; i.dispatchEvent(new Event('input')); }
+  }
+  if (any) state.unsaved = true;
+  return any;
+}
+
 function sheetBox(r) {
   const grid = el('div', { class: 'fact-grid' });
   const inputs = {};
@@ -626,6 +724,7 @@ function sheetBox(r) {
   const fillCount = () => Object.values(inputs).filter((i) => i.value.trim()).length + (state.photos.length ? 1 : 0);
   const refresh = () => {
     pre.textContent = sheetText(r, values(), files());
+    persist();
     const n = fillCount();
     bar.style.width = `${(n / TOTAL) * 100}%`;
     count.textContent = `${n} / ${TOTAL}칸 채움`;
@@ -644,6 +743,7 @@ function sheetBox(r) {
     if (!downloaded) bot(`정리표를 내려받았어요. 다음 단계: ${first.title} — ${first.text}`);
     downloaded = true;
     state.unsaved = false;
+    window.dispatchEvent(new Event('sheet-saved'));
   };
   // 시간이 걸리는 내려받기(PDF·ZIP)는 버튼에 「만드는 중…」을 보여 주고 실패하면 이유를 알려 준다
   const busyBtn = (label, fn, cls = 'outlined') => {
@@ -651,7 +751,7 @@ function sheetBox(r) {
     b.addEventListener('click', async () => {
       if (b.disabled) return;
       b.disabled = true; b.textContent = '만드는 중…';
-      try { await fn(); } catch (e) { toast(e.message || '만들지 못했어요. 다시 시도해 주세요'); } finally { b.disabled = false; b.textContent = label; }
+      try { await fn(); } catch (e) { toast(e instanceof UserError ? e.message : '만들지 못했어요. 잠시 뒤 다시 시도해 주세요'); } finally { b.disabled = false; b.textContent = label; }
     });
     return b;
   };
@@ -660,6 +760,7 @@ function sheetBox(r) {
     saveBlob(await makePdfBlob(r, values(), files()), `증거정리표_${fileDate()}.pdf`);
     done('PDF로 내려받았어요');
   }, 'primary');
+  state.downloadSheet = () => pdfBtn.click(); // 「처음부터 다시」 확인 창의 내려받기 버튼이 쓴다
   const zipBtn = busyBtn('사진 포함 ZIP 내려받기', async () => {
     await loadLib('jszip');
     const zip = new window.JSZip();
@@ -679,7 +780,7 @@ function sheetBox(r) {
   const box = el('div', { class: 'sheet' },
     el('h3', {}, docIcon, '증거 정리표'),
     el('p', { class: 'sheet-lead-text' }, lead),
-    el('p', { class: 'sub' }, '진단 결과·체크리스트·제출 기관은 이미 채워 두었어요. 날짜·금액·상대방 정보는 아는 것만 적으면 되고, 이 화면 밖으로 저장되지 않아요.'),
+    el('p', { class: 'sub' }, '진단 결과·체크리스트·제출 기관은 이미 채워 두었어요. 날짜·금액·상대방 정보는 아는 것만 적으면 돼요. 서버로 보내지 않고, 이 기기의 이 탭 안에만 잠시 보관되며 탭을 닫으면 지워져요.'),
     meter,
     // 입력 칸은 접어 둔다(결과 화면이 길어지지 않게). 접는 단추를 큰 주 버튼으로 둔다
     el('details', { class: 'sheet-fold' },
@@ -710,13 +811,13 @@ function nextSteps(r) {
     title: '첨부할 증거부터 모으기',
     text: '기관에 가기 전에 정리표 5번 항목을 하나씩 준비하세요. 휴대폰 화면 캡처와 앱의 내역 화면이면 대부분 됩니다. 파일은 한 폴더(또는 앨범)에 모아 두면 신고서에 올리기 쉬워요.',
     items: r.guide.checklist,
-    photo: true,
+    photoLink: true, // 사진 올리기는 위 증거 정리표 카드 한 곳에만 둔다
     tip: '캡처할 때는 날짜·시간이 화면에 보이게 하고, 대화는 중간을 빼지 말고 처음부터 끝까지 이어서 찍으세요. 판매 글과 상대 프로필은 지워지기 전에 가장 먼저 남기세요.',
   };
   if (r.result === 'fraud') return [
     sheetStep,
     prep,
-    { title: '이체한 은행에 전화', text: '정리표의 입금 계좌를 알려 주고 지급정지가 되는지 물어보세요. 은행마다 판단이 달라요.' },
+    { title: '이체한 은행에 전화', text: '정리표의 입금 계좌를 알려 주고 지급정지가 되는지 물어보세요. 중고거래 사기는 보이스피싱 같은 전기통신금융사기에 적용되는 특별법(전기통신금융사기 피해 방지 및 피해자산 환급에 관한 특별법)의 지급정지 대상이 아니라서, 은행마다 판단이 달라요.' },
     { title: '경찰에 신고', text: '신고서를 쓸 때 정리표 내용을 옮겨 적고, 체크리스트의 캡처 파일을 첨부하세요. 경찰서 방문도 돼요.', action: { label: '사이버범죄 신고하러 가기', href: link('경찰청') } },
     { title: '막히면 365센터', text: '신고 중 모르는 것이 있으면 연락하세요.', action: call365 },
   ];
@@ -734,6 +835,13 @@ function nextSteps(r) {
   ];
 }
 
+function goPhotoInput() {
+  const input = $('#photoInput');
+  if (!input) return;
+  scrollBelowSticky(input.closest('.photo-box') || input);
+  input.focus({ preventScroll: true });
+}
+
 function openSheetFold() {
   const fold = log.querySelector('.sheet .sheet-fold');
   if (!fold) return;
@@ -744,7 +852,7 @@ function openSheetFold() {
 let sheetListener = null;
 function nextBox(r) {
   const steps = nextSteps(r);
-  const progress = el('span', { class: 'next-progress', 'aria-live': 'polite' });
+  const progress = el('span', { class: 'next-progress' });
   const items = []; // { li, num, on, set(on) }
   const refreshProgress = () => { progress.textContent = `${items.filter((x) => x.on).length} / ${steps.length} 완료`; };
   const ol = el('ol', { class: 'next-steps' }, steps.map((s, i) => {
@@ -774,7 +882,7 @@ function nextBox(r) {
       el('b', {}, s.title),
       el('p', {}, s.text),
       prepList,
-      s.photo ? photoPicker('photoInputStep') : null,
+      s.photoLink ? el('p', { class: 'prep-link' }, '증거 사진은 위 증거 정리표 카드에서 올릴 수 있어요. ', el('button', { class: 'btn outlined', type: 'button', onclick: goPhotoInput }, '사진 올리는 곳으로 가기')) : null,
       s.tip ? el('p', { class: 'prep-tip' }, s.tip) : null,
       !s.action ? null
         : s.action.href ? el('a', { class: 'btn primary', href: s.action.href, ...(s.action.href.startsWith('http') ? { target: '_blank', rel: 'noopener' } : {}) }, s.action.label)
@@ -828,7 +936,7 @@ function lawBox(r) {
   const laws = r.guide.laws || [];
   if (!laws.length) return null;
   const items = laws.map((l) => {
-    const out = el('div', { class: 'law-out', 'aria-live': 'polite' });
+    const out = el('div', { class: 'law-out', tabindex: '-1' });
     const btn = el('button', { class: 'btn outlined', type: 'button' }, '조문 실시간 조회');
     btn.addEventListener('click', async () => {
       btn.disabled = true; btn.textContent = '국가법령정보센터에서 가져오는 중…';
@@ -845,7 +953,7 @@ function lawBox(r) {
         }
       } catch (e) {
         out.append(el('p', { class: 'law-note' }, `지금은 조문을 불러오지 못했어요. 아래 「원문 보기」에서 확인해 주세요.`));
-      } finally { btn.disabled = false; btn.textContent = '다시 조회'; }
+      } finally { btn.disabled = false; btn.textContent = '다시 조회'; out.focus({ preventScroll: true }); } // 조회 결과로 포커스를 옮겨 읽게 한다
     });
     return el('li', {},
       el('b', {}, `${l.name} ${joText(l)}`),
@@ -882,15 +990,31 @@ $('#copySummary').addEventListener('click', () => { if (state.result) copy(summa
 
 // ---------- 시작 ----------
 const PLACEHOLDER_START = '예: 이어폰 산다고 15만 원 보냈는데 판매자가 답이 없어요';
+// 처음부터 다시: 정리표를 채운 채 내려받지 않았으면 사이트 안 확인 대화 상자(내려받기 / 그래도 다시 시작 / 취소)를 먼저 띄운다
 function restart() {
-  if (state.unsaved && !confirm('작성한 증거 정리표를 아직 내려받지 않았어요.\n처음부터 하면 적은 내용이 지워져요. 그래도 처음부터 할까요?')) return;
+  if (state.unsaved) return openRestartDialog();
+  resetAll();
+}
+function openRestartDialog() {
+  const d = $('#restartDialog');
+  $('#restartMsg').textContent = '작성한 정리표가 지워져요. 먼저 내려받을까요?';
+  $('#restartDownload').disabled = !state.downloadSheet;
+  if (!d.open) d.showModal();
+}
+function resetAll() {
   state.unsaved = false;
+  clearStore();
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? '없음' : '모름']));
-  state.asked = new Set(); state.buttonMode = false; state.pending = null; state.result = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
+  state.asked = new Set(); state.buttonMode = false; state.pending = null; state.result = null; state.resultNode = null; state.downloadSheet = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
   log.replaceChildren(); $('#crisisSlot').replaceChildren();
   $('#suggest').replaceChildren(); $('#suggest').hidden = true; $('#input').placeholder = PLACEHOLDER_START; $('#input').rows = 2;
   renderLedger(); start();
 }
+$('#restartDownload').addEventListener('click', () => state.downloadSheet?.());
+$('#restartGo').addEventListener('click', () => { $('#restartDialog').close(); resetAll(); });
+$('#restartCancel').addEventListener('click', () => $('#restartDialog').close());
+// 내려받기가 끝나면(정리표 단계에서 알림) 대화 상자 안내를 바꾼다
+window.addEventListener('sheet-saved', () => { if ($('#restartDialog').open) $('#restartMsg').textContent = '내려받았어요. 이제 다시 시작해도 돼요.'; });
 
 // 첫 인사의 원본은 docs/페르소나.md 의 「첫 인사」다. 서버(/api/persona)에서 읽어 오고,
 // 못 읽으면(서버 오류·문서 없음) 아래 기본 문구를 그대로 쓴다. 기본 문구는 문서와 같은 글로 맞춰 둔다.
@@ -946,6 +1070,23 @@ $('#composer').addEventListener('submit', async (e) => {
   state.busy = true; $('#sendBtn').disabled = true;
   try { await onText(t); } finally { state.busy = false; $('#sendBtn').disabled = false; }
 });
+// 입력 글자 수: 900자부터 「N / 1000자」를 보여 주고, 넘치면 나눠서 보내 달라고 알린다(읽어 주는 알림 영역이 아니므로 aria-live 를 쓰지 않는다)
+const MAX_CHARS = 1000;
+function showCharCount(extra = '') {
+  const n = $('#input').value.length;
+  const box = $('#charCount');
+  if (n < 900 && !extra) { box.hidden = true; return; }
+  box.textContent = `${n} / ${MAX_CHARS}자${n >= MAX_CHARS || extra ? ' — 나머지는 나눠서 보내 주세요.' : ''}`;
+  box.hidden = false;
+}
+$('#input').addEventListener('input', () => showCharCount());
+$('#input').addEventListener('paste', (e) => {
+  const t = $('#input');
+  const add = (e.clipboardData?.getData('text') || '').length;
+  const sel = t.selectionEnd - t.selectionStart;
+  if (t.value.length - sel + add > MAX_CHARS) setTimeout(() => showCharCount('over'), 0); // 붙여 넣은 글이 넘쳐서 브라우저가 앞부분만 넣은 경우
+});
+$('#composer').addEventListener('submit', () => setTimeout(() => showCharCount(), 0));
 $('#input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); }
 });
@@ -976,6 +1117,22 @@ document.addEventListener('click', async (e) => {
   catch { toast(`☎ ${num} — 휴대폰이나 전화기로 걸어 주세요`); }
 });
 
+async function restoreSession(d) {
+  state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, FIELDS[k].values.includes(d.facts[k]) ? d.facts[k] : (k === 'crisis' ? '없음' : '모름')]));
+  state.asked = new Set(d.asked || []); state.buttonMode = Boolean(d.buttonMode); state.confirmed = Boolean(d.confirmed); state.aiNote = d.aiNote || '';
+  setStage(d.stage || 1, { reset: true, sheet: true });
+  renderLedger();
+  bot('새로고침했지만 하던 내용을 이어서 보여 드려요. 이 기기의 이 탭 안에만 잠시 보관되어 있던 내용이고, 탭을 닫으면 지워져요.');
+  if (state.facts.crisis === '있음') showCrisis({ scroll: false });
+  if (d.hasResult) {
+    await classifyNow();
+    if (applySheetValues(d.sheet)) {
+      const note = el('p', { class: 'restore-note' }, '정리표 칸을 이어서 채워 두었어요. 계좌번호·전화번호는 안전을 위해 숫자를 가려 두었으니 다시 적어 주세요.');
+      $('#photoInput')?.closest('.sheet')?.insertBefore(note, $('#photoInput').closest('.photo-box'));
+    }
+  } else next();
+}
+
 // 정리표를 적고 내려받지 않은 채 창을 닫거나 새로고침하면 브라우저 확인 창을 띄운다
 // (브라우저 정책상 확인 창의 문구는 바꿀 수 없다)
 window.addEventListener('beforeunload', (e) => {
@@ -984,5 +1141,6 @@ window.addEventListener('beforeunload', (e) => {
   e.returnValue = '';
 });
 
-renderLedger();
-start();
+// 같은 탭에서 새로고침한 경우 하던 내용을 이어서 보여 준다(탭 안 임시 보관에서만 읽는다)
+const saved = readStore();
+if (saved) restoreSession(saved); else { renderLedger(); start(); }

@@ -351,3 +351,21 @@ html.large body { zoom: 1.2; }
 /* 큰 글씨·좁은 화면에서도 가로 스크롤이 생기지 않게 */
 .msg, .sheet, .next, .result, .understood { min-width: 0; overflow-wrap: anywhere; }
 .msg.wide { overflow-x: hidden; }
+
+/* ===== 2차 요청 보정 ===== */
+.char-count { margin: 0; padding: 4px 16px 0; font-size: 14px; font-weight: 700; color: var(--g700); }
+.char-count[hidden] { display: none; }
+.restart-actions { flex-direction: column; margin-top: 12px; }
+.restart-actions .btn { width: 100%; min-height: 48px; font-size: 16px; }
+.result .then-list { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+.why-sub { font-size: 14px; font-weight: 700; color: var(--g700); margin: 10px 0 4px; }
+.result .why .why-sub { font-weight: 700; font-size: 14px; color: var(--g700); }
+.why-used { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.why-used li { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 16px; }
+.why-used li span { color: var(--g700); }
+.why-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.why-fix > span, .why-fix > label { font-size: 16px; font-weight: 600; }
+.why-fix select { min-width: 0; max-width: 100%; background: var(--g150); border: 0; border-radius: var(--r2); padding: 10px 12px; font-size: 16px; }
+.why-fix .btn { min-height: 44px; }
+.prep-link { margin-top: 8px; font-size: 14px; color: var(--g700); display: grid; gap: 8px; justify-items: start; }
+.restore-note { margin: 0 0 12px; padding: 10px 12px; background: #fff; border-left: 4px solid var(--green); border-radius: var(--r2); font-size: 14px; font-weight: 600; color: var(--black); }
