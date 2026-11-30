@@ -261,6 +261,8 @@ html.large { font-size: 120%; }
   .brand-org { display: none; }
   .top-actions { gap: 0.375rem; }
   .text-size, .tel-109 { padding: 0.375rem 0.625rem; font-size: 0.875rem; }
+  /* 109 안내 버튼은 1차 요청("109 안내 버튼 크기는 바꾸지 마")에 따라 원래 크기(모바일 13px)로 둔다. 최소 14px 규칙의 예외 */
+  .tel-109 { font-size: 0.8125rem; }
   .msg { max-width: 90%; }
   .fact-grid { grid-template-columns: 1fr; }
 }
