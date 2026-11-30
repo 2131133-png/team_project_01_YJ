@@ -33,7 +33,7 @@
 
   <svg viewBox="0 0 560 700" role="img" aria-labelledby="arch-title arch-desc" xmlns="http://www.w3.org/2000/svg">
     <title id="arch-title">길잡이 시스템 구조도</title>
-    <desc id="arch-desc">이용자 브라우저의 화면이 Vercel 서버 함수 extract와 classify를 부르고, extract는 AI를 Claude, Groq·Gemini 순서로 불러 사실 항목을 만들며, classify는 규칙표와 안내 문구로 결과를 돌려주는 구조를 보여 준다.</desc>
+    <desc id="arch-desc">이용자 브라우저의 화면이 Vercel 서버 함수 extract와 classify를 부르고, extract는 AI를 정해진 순서로 불러 사실 항목을 만들며, classify는 규칙표와 안내 문구로 결과를 돌려주는 구조를 보여 준다.</desc>
     <defs>
       <marker id="arch-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#555555"/></marker>
       <marker id="arch-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#06c755"/></marker>
@@ -111,17 +111,17 @@
     <text x="412" y="396" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">규칙표 · 안내 문구</text>
     <text x="412" y="412" fill="#555555" font-size="9" text-anchor="middle" font-family="'Geist Mono', monospace">_lib/rules.js · guides.js</text>
 
-    <!-- Claude -->
+    <!-- AI 활용(1순위) -->
     <rect x="44" y="520" width="144" height="64" rx="6" fill="#ffffff"/>
     <rect x="44" y="520" width="144" height="64" rx="6" fill="rgba(17,17,17,0.03)" stroke="rgba(17,17,17,0.30)"/>
-    <text x="116" y="544" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">Claude</text>
-    <text x="116" y="560" fill="#555555" font-size="9" text-anchor="middle" font-family="'Geist Mono', monospace">claude-haiku-5-5</text>
-    <text x="116" y="574" fill="#949494" font-size="8" text-anchor="middle" font-family="'Geist Mono', monospace">CLAUDE_API_KEY</text>
+    <text x="116" y="544" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">AI 활용</text>
+    <text x="116" y="560" fill="#555555" font-size="9" text-anchor="middle" font-family="'Geist Mono', monospace">글 정리 · 질문 답변</text>
+    <text x="116" y="574" fill="#949494" font-size="8" text-anchor="middle" font-family="'Geist Mono', monospace">서버 환경변수</text>
 
-    <!-- Groq → Gemini -->
+    <!-- AI 예비 순서 -->
     <rect x="212" y="520" width="144" height="64" rx="6" fill="#ffffff"/>
     <rect x="212" y="520" width="144" height="64" rx="6" fill="rgba(17,17,17,0.02)" stroke="rgba(17,17,17,0.20)" stroke-dasharray="4,3"/>
-    <text x="284" y="544" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">Groq → Gemini</text>
+    <text x="284" y="544" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">AI 예비 순서</text>
     <text x="284" y="564" fill="#555555" font-size="12" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">다 실패하면 시연 값</text>
 
     <!-- .env -->

@@ -1,17 +1,16 @@
 // AI 호출: CLAUDE_API_KEY → GROQ_API_KEY → GEMINI_API_KEY 순서.
 // 키 비어 있음 · 오류 · 시간 초과면 다음으로 넘어가고, 시도한 기록(tried)을 남긴다.
-// Claude 는 모델 이름을 고정(아래 CLAUDE_MODEL), Groq·Gemini 는 모델 목록을 조회해 고른다(404 면 모델 이름부터 의심).
+// Claude 는 모델 이름을 고정(아래 CLAUDE_MODEL_SIMPLE·CLAUDE_MODEL_ANSWER), Groq·Gemini 는 모델 목록을 조회해 고른다(404 면 모델 이름부터 의심).
 import Anthropic from '@anthropic-ai/sdk';
 
 const TIMEOUT_MS = 8000;
 const modelCache = {};
 
 // Claude 모델은 두 가지만 쓴다(그 외 모델 금지). 키는 코드에 쓰지 않고 서버 환경변수 CLAUDE_API_KEY 로만 읽는다.
-// - 사실 항목 추출(짧은 글 → 정해진 형식 JSON)은 단순 분류라서 Haiku.
-// - 긴 문맥 이해·복잡한 판단 기능이 생기면 CLAUDE_MODEL_COMPLEX(Sonnet)를 쓴다.
-const CLAUDE_MODEL = 'claude-haiku-5-5';
-// eslint-disable-next-line no-unused-vars
-const CLAUDE_MODEL_COMPLEX = 'claude-sonnet-5-5';
+// - 글 정리(입력 문장에서 정해진 항목 값 고르기)는 분류·정해진 형식 응답이라 단순해서 Haiku.
+export const CLAUDE_MODEL_SIMPLE = 'claude-haiku-5-5';
+// - 안내 조각을 읽고 질문에 답하는 추가 질문 답변은 긴 문맥 이해와 판단이 필요해서 Sonnet.
+export const CLAUDE_MODEL_ANSWER = 'claude-sonnet-5-5';
 
 class AiError extends Error {
   constructor(reason, detail) { super(reason); this.reason = reason; this.detail = detail; }
@@ -36,13 +35,13 @@ async function fetchJson(url, opts = {}) {
 }
 
 // ---------- Claude (공식 SDK) ----------
-async function callClaude(system, user) {
+async function callClaude(system, user, opts = {}) {
   const apiKey = process.env.CLAUDE_API_KEY;
   if (!apiKey) throw new AiError('키 비어 있음');
   const client = new Anthropic({ apiKey, timeout: TIMEOUT_MS, maxRetries: 0 });
   try {
     const msg = await client.beta.messages.create({
-      model: CLAUDE_MODEL,
+      model: opts.claudeModel === CLAUDE_MODEL_ANSWER ? CLAUDE_MODEL_ANSWER : CLAUDE_MODEL_SIMPLE, // 이 두 모델만 허용
       max_tokens: 1024,
       output_config: { effort: 'low' },
       system,
@@ -125,11 +124,12 @@ export function keyStatus() {
 }
 
 // 앞에서부터 차례로 시도. 성공하면 { text, provider, model, tried }, 모두 실패하면 { text:null, tried }
-export async function askAi(system, user) {
+// opts.claudeModel: Claude 에 쓸 모델(CLAUDE_MODEL_SIMPLE 기본 · CLAUDE_MODEL_ANSWER). Groq·Gemini 는 영향 없음
+export async function askAi(system, user, opts = {}) {
   const tried = [];
   for (const p of PROVIDERS) {
     try {
-      const r = await p.call(system, user);
+      const r = await p.call(system, user, opts);
       if (!r.text) throw new AiError('빈 응답');
       tried.push({ name: p.name, ok: true });
       return { ...r, provider: p.name, tried };

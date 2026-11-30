@@ -72,9 +72,8 @@ export default async function handler(req, res) {
   res.status(200).json({
     facts,
     mode: live ? 'live' : 'demo',
-    provider: live ? ai.provider : null,
-    model: live ? ai.model : null,
-    tried: ai.tried,
+    // AI 이름·모델명은 응답에 싣지 않는다(성공·실패 여부와 이유만)
+    tried: ai.tried.map((t, i) => ({ name: `AI ${i + 1}`, ok: t.ok, reason: t.reason })),
     crisisWord,
   });
 }

@@ -4,24 +4,24 @@
 // AI 가 모두 실패하면 같은 안내 문구를 그대로 돌려준다.
 import { classify, hasCrisisWord } from './_lib/rules.js';
 import { guideFor, CENTER, CRISIS_GUIDE } from './_lib/guides.js';
-import { askAi } from './_lib/ai.js';
+import { askAi, CLAUDE_MODEL_ANSWER } from './_lib/ai.js';
+import { findChunks } from './_lib/chunks.js';
 import { personaPrompt } from './_lib/persona.js';
-import { resultKey, faqById, matchFaq, faqReply, faqList, intentOf, fixedReply, eventPrefix, NOT_FOUND, NOT_FOUND_LINKS, RELATED_LABEL } from './_lib/faq.js';
+import { resultKey, faqById, matchFaq, faqReply, faqList, intentOf, isQuestionLike, outOfScope, fixedReply, eventPrefix, NOT_FOUND, NOT_FOUND_LINKS, RELATED_LABEL } from './_lib/faq.js';
 import { mask } from './extract.js';
 
 // 「AI 답변 규칙」 — 페르소나보다 앞에 두고, 페르소나가 바꿀 수 없다
 const RULES = `너는 중고거래 피해 안내 챗봇이다. 이용자는 이미 진단 결과와 증거 정리표를 받았고, 그 뒤에 궁금한 점을 묻는다.
 [AI 답변 규칙 — 무엇보다 우선한다]
-- 아래 [안내 자료] 안의 내용으로만 답한다. 자료에 없는 법 조문·기한·금액·성공 가능성은 지어내지 않는다.
+- 아래 [안내 자료]와 [안내 조각] 안의 내용으로만 답한다. 자료에 없는 법 조문·기한·금액·전화번호·성공 가능성은 지어내지 않는다.
 - 자료로 답할 수 없으면 모른다고 말하고 ${CENTER.name} ☎${CENTER.tel}(${CENTER.hours})을 안내한다.
-- 「자료에 없다」「안내 자료」「제가 가진 정보」 같은 말은 쓰지 않는다. 이용자는 자료가 있다는 것을 모른다. 대신 「그 부분은 제가 정확히 알려 드리기 어려워요. 365센터에 물어보시면 정확히 알 수 있어요」처럼 자연스럽게 말한다.
+- 「자료에 없다」「안내 자료」「안내 조각」「제가 가진 정보」 같은 말은 쓰지 않는다. 이용자는 자료가 있다는 것을 모른다. 대신 「그 부분은 제가 정확히 알려 드리기 어려워요. 365센터에 물어보시면 정확히 알 수 있어요」처럼 자연스럽게 말한다.
 - 모르는 부분만 그렇게 말하고, 아는 부분은 먼저 충분히 답한다.
 - 사기 여부·승소·환불 가능 여부·처벌 수위 같은 판정이나 처분은 단정하지 않는다. 판단은 수사기관·조정 기관이 한다고 말한다.
 - 돈, 계좌 비밀번호, 인증번호, 주민등록번호를 묻거나 요구하지 않는다. 대신 접수하지도 않는다.
 - 쉬운 말로 짧게 답한다(5문장 이내). 해야 할 일은 순서가 보이게 쓴다.
-- 답 본문(answer)에는 문서 이름이나 출처를 쓰지 않는다. 이용자에게는 근거를 보여 주지 않는다.
-- 답에 쓴 내용의 근거 문서 이름을 [근거 문서] 목록에서만 골라 sources 에 담는다. 목록에 없는 이름은 쓰지 않고, 근거로 삼은 문서가 없으면 빈 배열로 둔다.
-- 반드시 JSON 객체 하나로만 답한다: {"answer":"...","sources":["문서이름"]}`;
+- 답 본문에는 문서 이름이나 출처를 쓰지 않는다. 이용자에게는 근거를 보여 주지 않는다.
+- 반드시 JSON 객체 하나로만 답한다: {"answer":"..."}`;
 
 function material(c, g, facts) {
   return [
@@ -32,7 +32,6 @@ function material(c, g, facts) {
     `증거 정리표 5번 체크리스트: ${g.checklist.join(' / ')}`,
     g.nonPhysical ? `쿠폰·상품권 안내: ${g.nonPhysical}` : '',
     g.laws?.length ? `관련 법령: ${g.laws.map((l) => `${l.name} 제${l.jo.no}조${l.jo.branch ? `의${l.jo.branch}` : ''} — ${l.why}`).join(' / ')}` : '',
-    `[근거 문서] ${g.sources.join(', ')}`,
   ].filter(Boolean).join('\n');
 }
 
@@ -44,6 +43,33 @@ function parseAnswer(text) {
     if (typeof j.answer !== 'string' || !j.answer.trim()) return null;
     return { answer: j.answer.trim(), sources: Array.isArray(j.sources) ? j.sources.filter((s) => typeof s === 'string') : [] };
   } catch { return null; }
+}
+
+// 자주 묻는 질문과 안내 조각 중 점수가 더 높은 쪽(같으면 자주 묻는 질문)
+function pickAnswer(question, key) {
+  const f = matchFaq(question, key);
+  const chunks = findChunks(question);
+  if (f && (!chunks.length || f.score >= chunks[0].score)) return { type: 'faq', faq: f.faq };
+  if (chunks.length) return { type: 'chunks', chunks: chunks.map((x) => x.c) };
+  return null;
+}
+
+const notFound = (key) => ({ answer: NOT_FOUND, links: NOT_FOUND_LINKS, related: faqList(key).slice(0, 4), relatedLabel: RELATED_LABEL });
+
+async function replyFrom(pick, question, c, g, facts, key) {
+  if (pick.type === 'faq') return { ...faqReply(pick.faq, key), relatedLabel: RELATED_LABEL, mode: 'faq' };
+  // 안내 조각: Sonnet 이 조각 안의 내용으로만 답한다. AI 를 못 쓰면 짧은 조각은 본문 그대로 보여 준다
+  const pieces = pick.chunks.map((x, i) => `[조각 ${i + 1}]\n${x.body}`).join('\n\n');
+  const ai = await askAi(`${RULES}${personaPrompt()}\n\n[안내 자료]\n${material(c, g, facts)}\n\n[안내 조각]\n${pieces}`, mask(question), { claudeModel: CLAUDE_MODEL_ANSWER });
+  const parsed = ai.text ? parseAnswer(ai.text) : null;
+  console.log(`[ask] 조각 ${pick.chunks.length}개 · ${parsed ? '성공' : 'AI 못 씀'}`);
+  const related = faqList(key).slice(0, 4);
+  if (parsed) return { answer: parsed.answer, links: [], related, relatedLabel: RELATED_LABEL, mode: 'live' };
+  const bullets = pick.chunks[0].body.split('\n').filter((l) => l.startsWith('- ')).map((l) => `· ${l.slice(2)}`);
+  if (bullets.length && bullets.join('\n').length <= 900) {
+    return { answer: bullets.join('\n'), notice: '※ 참고 정보이며 법적 판단이 아니에요.', links: [], related, relatedLabel: RELATED_LABEL, mode: 'chunk' };
+  }
+  return { ...notFound(key), mode: 'demo' };
 }
 
 // 흐름: 위기 표현 → (결과 전) 인사·감사·감정 고정 문구 → (결과 뒤) 자주 묻는 질문 → 감사·감정·인사 고정 문구 → AI → 못 답하면 상담 창구 안내
@@ -74,28 +100,34 @@ export default async function handler(req, res) {
 
   const intent = intentOf(question);
 
-  // 결과 전: 인사·감사·감정만 고정 문구로 받고, 그 밖의 글은 사건 설명으로 보고 화면이 이어서 정리한다
+  // 결과 전(진단 중): 질문이면 답하고 진단으로 돌아오게 한다. 인사·감사·감정은 고정 문구. 그 밖의 글은 사건 설명으로 보고 화면이 이어서 정리한다
   if (stage === 'pre') {
+    if (isQuestionLike(question)) {
+      if (outOfScope(question)) return res.status(200).json({ ...notFound(key), mode: 'demo', resume: true, crisisWord });
+      const pick = pickAnswer(question, key);
+      if (pick) return res.status(200).json({ ...(await replyFrom(pick, question, c, g, facts, key)), resume: true, crisisWord });
+    }
     if (intent.kind === 'event') return res.status(200).json({ kind: 'event', prefix: intent.emotion ? eventPrefix() : null });
     const fixed = fixedReply(intent);
     if (fixed) return res.status(200).json({ ...fixed, mode: 'fixed', crisisWord });
     return res.status(200).json({ kind: 'event', prefix: null });
   }
 
-  // 결과 뒤: 자주 묻는 질문에 맞으면 그 답
-  const f = matchFaq(question, key);
-  if (f) return res.status(200).json({ ...faqReply(f, key), relatedLabel: RELATED_LABEL, mode: 'faq', crisisWord });
+  // 결과 뒤: 확인된 공식 자료가 없는 주제(소송 비용·합의·수사 여부)는 정해진 안내로
+  if (outOfScope(question)) return res.status(200).json({ ...notFound(key), mode: 'demo', crisisWord });
+
+  // 자주 묻는 질문 18개 또는 안내 조각 중 더 잘 맞는 것으로 답한다
+  const pick = pickAnswer(question, key);
+  if (pick) return res.status(200).json({ ...(await replyFrom(pick, question, c, g, facts, key)), crisisWord });
 
   // 감사·감정·인사는 고정 문구
   const fixed = fixedReply(intent);
   if (fixed) return res.status(200).json({ ...fixed, related: faqList(key).slice(0, 4), relatedLabel: RELATED_LABEL, mode: 'fixed', crisisWord });
 
-  const system = `${RULES}${personaPrompt()}\n\n[안내 자료]\n${material(c, g, facts)}`;
-  const ai = await askAi(system, mask(question));
+  // 맞는 자료가 없으면 진단 결과 안내 문구만으로 AI 가 답해 보고, 못 답하면 상담 창구로 안내한다
+  const ai = await askAi(`${RULES}${personaPrompt()}\n\n[안내 자료]\n${material(c, g, facts)}`, mask(question), { claudeModel: CLAUDE_MODEL_ANSWER });
   const parsed = ai.text ? parseAnswer(ai.text) : null;
-  console.log(`[ask] ${parsed ? `${ai.provider} 성공` : '상담 창구 안내로 대체'}`);
-
+  console.log(`[ask] ${parsed ? '성공' : '상담 창구 안내로 대체'}`);
   if (parsed) return res.status(200).json({ answer: parsed.answer, links: [], related: faqList(key).slice(0, 4), relatedLabel: RELATED_LABEL, mode: 'live', crisisWord });
-  // AI 를 쓸 수 없을 때: 정확히 모른다고 말하고 상담 창구와 자주 묻는 질문을 보여 준다
-  res.status(200).json({ answer: NOT_FOUND, links: NOT_FOUND_LINKS, related: faqList(key).slice(0, 4), relatedLabel: RELATED_LABEL, mode: 'demo', crisisWord });
+  res.status(200).json({ ...notFound(key), mode: 'demo', crisisWord });
 }
