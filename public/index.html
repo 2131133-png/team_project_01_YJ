@@ -3,21 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>중고거래 피해 대응 길잡이 (시제품)</title>
-  <meta name="description" content="대학생 캡스톤 프로젝트로 만든 시제품이에요. 중고거래 피해 첫 진단과 기관 안내를 돕는 연습용 사이트이고, 방송미디어통신위원회·온라인피해 365센터의 공식 서비스가 아니에요." />
+  <title>중고거래 피해 대응 길잡이</title>
+  <meta name="description" content="중고거래 피해 상황을 정리하고, 먼저 갈 기관과 증거 정리표를 안내하는 도우미예요." />
   <meta name="theme-color" content="#00c655" />
-  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <!-- 링크를 메신저에 붙여 넣을 때 나오는 미리보기(시제품 표시 포함) -->
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon-180.png" />
+  <!-- 링크를 메신저에 붙여 넣을 때 나오는 미리보기 -->
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="ko_KR" />
-  <meta property="og:site_name" content="중고거래 피해 대응 길잡이 (시제품)" />
-  <meta property="og:title" content="중고거래 피해 대응 길잡이 (시제품)" />
-  <meta property="og:description" content="대학생 캡스톤 프로젝트로 만든 시제품이에요. 공식 서비스가 아니에요." />
+  <meta property="og:site_name" content="중고거래 피해 대응 길잡이" />
+  <meta property="og:title" content="중고거래 피해 대응 길잡이" />
+  <meta property="og:description" content="피해 상황을 정리하고 먼저 갈 기관과 증거 정리표를 안내해요." />
   <meta property="og:url" content="https://hansungteamone.vercel.app/" />
   <meta property="og:image" content="https://hansungteamone.vercel.app/og.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="중고거래 피해 대응 길잡이 시제품 — 공식 서비스가 아니에요" />
+  <meta property="og:image:alt" content="중고거래 피해 대응 길잡이" />
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="style.css" />
@@ -25,16 +27,10 @@
 <body>
   <a class="skip" href="#chat">대화로 바로 가기</a>
 
-  <!-- 시제품 표시: 공식 기관 서비스로 오해하지 않게 첫 화면 맨 위에 둔다 -->
-  <p class="proto-bar"><b>대학생 캡스톤 프로젝트로 만든 시제품이에요.</b> 방송미디어통신위원회·온라인피해 365센터의 공식 서비스가 아니에요.</p>
-
   <header class="top">
     <div class="brand">
-      <span class="brand-mark" aria-hidden="true">길</span>
-      <div>
-        <p class="brand-org">365센터 상담 지원 시제품</p>
-        <h1>중고거래 피해 대응 길잡이</h1>
-      </div>
+      <img class="brand-logo" src="logo.svg" alt="길잡이" width="40" height="40" />
+      <h1>중고거래 피해 대응 길잡이</h1>
     </div>
     <div class="top-actions">
       <button class="text-size" id="textSize" type="button" aria-pressed="false">큰 글씨</button>
@@ -106,9 +102,10 @@
   </div>
 
   <footer class="site-foot">
-    <p><b>만든 사람</b> 한성대학교 1조 (대학생 캡스톤 프로젝트)</p>
+    <p><b>만든 사람</b> 한성대학교 행정학과 캡스톤디자인 1조</p>
     <p><b>시제품 안내</b> 방송미디어통신위원회·온라인피해 365센터의 공식 서비스가 아니고, 결과는 법적 판단이 아닌 안내예요.</p>
-    <p><b>개인정보</b> 쓰신 글의 계좌번호·전화번호는 가린 뒤 AI에 전달하고, 글 원문은 저장하지 않아요. 정리한 칸은 이 기기의 이 탭 안에만 잠시 보관되고(탭을 닫으면 지워져요), 증거 사진은 서버로 보내지 않아요.</p>
+    <p class="priv-line"><b>개인정보</b> <span>쓰신 글의 계좌번호·전화번호는 가린 뒤 AI에 전달하고, 글 원문은 저장하지 않아요.</span></p>
+    <details class="priv-more"><summary>개인정보 자세히 보기</summary><p>정리한 칸은 이 기기의 이 탭 안에만 잠시 보관되고(탭을 닫으면 지워져요), 증거 사진은 서버로 보내지 않아요. 쓰신 글의 계좌번호·전화번호는 가린 뒤 AI에 전달하고, 글 원문은 저장하지 않아요.</p></details>
     <p><b>마지막 수정</b> <time datetime="2026-11-30">2026-11-30</time></p>
   </footer>
 

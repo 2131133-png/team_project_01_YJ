@@ -1,10 +1,8 @@
-// AI 호출: CLAUDE_API_KEY → GROQ_API_KEY → GEMINI_API_KEY 순서.
-// 키 비어 있음 · 오류 · 시간 초과면 다음으로 넘어가고, 시도한 기록(tried)을 남긴다.
-// Claude 는 모델 이름을 고정(아래 CLAUDE_MODEL_SIMPLE·CLAUDE_MODEL_ANSWER), Groq·Gemini 는 모델 목록을 조회해 고른다(404 면 모델 이름부터 의심).
+// AI 호출: CLAUDE_API_KEY 하나만 쓴다. 키 비어 있음 · 오류 · 시간 초과면 AI 없이(시연 값·상담 창구 안내로) 이어가고, 시도한 기록(tried)을 남긴다.
+// 모델 이름은 고정(아래 CLAUDE_MODEL_SIMPLE·CLAUDE_MODEL_ANSWER). 다른 모델은 쓰지 않는다(404 면 모델 이름부터 의심).
 import Anthropic from '@anthropic-ai/sdk';
 
 const TIMEOUT_MS = 8000;
-const modelCache = {};
 
 // Claude 모델은 두 가지만 쓴다(그 외 모델 금지). 키는 코드에 쓰지 않고 서버 환경변수 CLAUDE_API_KEY 로만 읽는다.
 // - 글 정리(입력 문장에서 정해진 항목 값 고르기)는 분류·정해진 형식 응답이라 단순해서 Haiku.
@@ -21,17 +19,6 @@ function reasonFromStatus(status) {
   if (status === 404) return '모델 이름 의심(404)';
   if (status === 429) return '사용량 초과';
   return `오류 ${status}`;
-}
-
-async function fetchJson(url, opts = {}) {
-  let r;
-  try {
-    r = await fetch(url, { ...opts, signal: AbortSignal.timeout(TIMEOUT_MS) });
-  } catch (e) {
-    throw new AiError(e.name === 'TimeoutError' ? '시간 초과' : '연결 실패', e.message);
-  }
-  if (!r.ok) throw new AiError(reasonFromStatus(r.status), (await r.text()).slice(0, 200));
-  return r.json();
 }
 
 // ---------- Claude (공식 SDK) ----------
@@ -58,65 +45,9 @@ async function callClaude(system, user, opts = {}) {
   }
 }
 
-// ---------- Groq ----------
-async function callGroq(system, user) {
-  const key = process.env.GROQ_API_KEY;
-  if (!key) throw new AiError('키 비어 있음');
-  const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
-  if (!modelCache.groq) {
-    const list = await fetchJson('https://api.groq.com/openai/v1/models', { headers });
-    const ids = (list.data || []).map((m) => m.id).filter((id) => !/whisper|tts|guard/i.test(id));
-    modelCache.groq = ids.find((id) => id.includes('llama-3.3-70b')) || ids.find((id) => id.includes('llama')) || ids[0];
-    if (!modelCache.groq) throw new AiError('모델 목록 비어 있음');
-  }
-  try {
-    const data = await fetchJson('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST', headers,
-      body: JSON.stringify({
-        model: modelCache.groq, temperature: 0,
-        response_format: { type: 'json_object' },
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      }),
-    });
-    return { text: data.choices?.[0]?.message?.content || '', model: modelCache.groq };
-  } catch (e) {
-    if (e.reason?.includes('404')) delete modelCache.groq;
-    throw e;
-  }
-}
-
-// ---------- Gemini ----------
-async function callGemini(system, user) {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new AiError('키 비어 있음');
-  const headers = { 'x-goog-api-key': key, 'Content-Type': 'application/json' };
-  const base = 'https://generativelanguage.googleapis.com/v1beta';
-  if (!modelCache.gemini) {
-    const list = await fetchJson(`${base}/models?pageSize=200`, { headers });
-    const ok = (list.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => m.name);
-    modelCache.gemini = ok.find((n) => /flash/.test(n) && !/lite|image|tts|live/.test(n)) || ok[0];
-    if (!modelCache.gemini) throw new AiError('모델 목록 비어 있음');
-  }
-  try {
-    const data = await fetchJson(`${base}/${modelCache.gemini}:generateContent`, {
-      method: 'POST', headers,
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: user }] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-      }),
-    });
-    return { text: data.candidates?.[0]?.content?.parts?.map((p) => p.text).join('') || '', model: modelCache.gemini.replace('models/', '') };
-  } catch (e) {
-    if (e.reason?.includes('404')) delete modelCache.gemini;
-    throw e;
-  }
-}
-
+// 쓰는 모델은 위의 두 Claude 모델뿐이다(다른 회사·다른 모델로 넘어가지 않는다)
 const PROVIDERS = [
   { name: 'Claude', env: 'CLAUDE_API_KEY', call: callClaude },
-  { name: 'Groq', env: 'GROQ_API_KEY', call: callGroq },
-  { name: 'Gemini', env: 'GEMINI_API_KEY', call: callGemini },
 ];
 
 export function keyStatus() {
@@ -124,7 +55,7 @@ export function keyStatus() {
 }
 
 // 앞에서부터 차례로 시도. 성공하면 { text, provider, model, tried }, 모두 실패하면 { text:null, tried }
-// opts.claudeModel: Claude 에 쓸 모델(CLAUDE_MODEL_SIMPLE 기본 · CLAUDE_MODEL_ANSWER). Groq·Gemini 는 영향 없음
+// opts.claudeModel: 쓸 모델(CLAUDE_MODEL_SIMPLE 기본 · CLAUDE_MODEL_ANSWER)
 export async function askAi(system, user, opts = {}) {
   const tried = [];
   for (const p of PROVIDERS) {

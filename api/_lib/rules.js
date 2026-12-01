@@ -1,6 +1,8 @@
 // 〈표 5〉 사실 항목과 고를 수 있는 값 · 〈표 7〉 분류 규칙표 (기획서 그대로)
 // AI 는 이 값 목록 안에서만 고른다. 분류는 AI 없이 이 파일의 코드가 한다.
 
+const PRODUCT_VALUES = ['전자기기', '의류·잡화', '대형가전·가구', '쿠폰·상품권·티켓', '식품', '기타', '모름'];
+
 export const FIELDS = {
   crisis:    { label: '위기 표현', values: ['있음', '없음'] },
   situation: { label: '상황 구분', values: ['중고거래 피해', '착오송금', '보이스피싱 등 다른 피해', '모름'] },
@@ -8,8 +10,12 @@ export const FIELDS = {
   receipt:   { label: '수령 상태', values: ['못 받음', '배송 중이라고 함', '설명과 상태가 다름', '전혀 다른 물건이 옴', '배송 중 파손', '쿠폰·번호가 이미 사용됨·없음', '모름'] },
   contact:   { label: '연락 상태', values: ['연락됨', '답 없음·차단', '판매 글·계정 사라짐', '모름'] },
   fakePost:  { label: '가짜 판매 글 정황', values: ['남의 사진이었음', '다른 피해 글을 봄', '없음', '모름'] },
-  product:   { label: '상품 종류', values: ['실물', '비실물(쿠폰·상품권·티켓)', '모름'] },
+  product:   { label: '상품 종류', values: PRODUCT_VALUES },
 };
+
+// 기존 「실물/비실물」 분류는 상품 종류에서 이어진다: 쿠폰·상품권·티켓만 비실물, 나머지는 실물
+export const isNonPhysical = (product) => product === '쿠폰·상품권·티켓';
+export const isPhysical = (product) => product !== '모름' && !isNonPhysical(product);
 
 // 위기 단어 목록은 화면과 같이 쓰도록 public/shared/crisis-words.js 한 곳에 둔다
 import { CRISIS_WORDS, hasCrisisWord } from '../../public/shared/crisis-words.js';
