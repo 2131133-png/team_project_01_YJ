@@ -2,6 +2,8 @@
 // 사실 정리(AI 또는 버튼) → 서버 규칙표 분류(/api/classify) → 결과·증거 정리표
 // 화면에는 API 키가 없다. AI 는 /api/extract 가 부른다.
 
+const PRODUCT_VALUES = ['전자기기', '의류·잡화', '대형가전·가구', '쿠폰·상품권·티켓', '식품', '기타', '모름'];
+const isNonPhysical = (p) => p === '쿠폰·상품권·티켓'; // 기존 실물/비실물 분류: 쿠폰·상품권·티켓만 비실물
 const FIELDS = {
   crisis:    { label: '위기 표현', values: ['있음', '없음'] },
   situation: { label: '상황 구분', values: ['중고거래 피해', '착오송금', '보이스피싱 등 다른 피해', '모름'] },
@@ -9,8 +11,11 @@ const FIELDS = {
   receipt:   { label: '수령 상태', values: ['못 받음', '배송 중이라고 함', '설명과 상태가 다름', '전혀 다른 물건이 옴', '배송 중 파손', '쿠폰·번호가 이미 사용됨·없음', '모름'] },
   contact:   { label: '연락 상태', values: ['연락됨', '답 없음·차단', '판매 글·계정 사라짐', '모름'] },
   fakePost:  { label: '가짜 판매 글 정황', values: ['남의 사진이었음', '다른 피해 글을 봄', '없음', '모름'] },
-  product:   { label: '상품 종류', values: ['실물', '비실물(쿠폰·상품권·티켓)', '모름'] },
+  product:   { label: '상품 종류', values: PRODUCT_VALUES },
 };
+// 거래 정보(글에서 뽑아 정리표에 미리 채운다). 값이 없으면 빈 글자(화면에는 「모름」)
+const TRADE_LABELS = { app: '거래 앱', item: '물건', amount: '금액', pay: '결제 수단' };
+const emptyTrade = () => ({ app: '', item: '', amount: null, pay: '', when: '', who: '' });
 
 // 되묻는 질문 (기획서 〈표 5〉 「값이 '모름'이면」 칸)
 const QUESTIONS = {
@@ -32,12 +37,16 @@ const QUESTIONS = {
     ['쿠폰·번호가 이미 사용됨·없음', '쿠폰·번호가 이미 사용됐거나 없음'], ['모름', '잘 모르겠어요'],
   ] },
   contact: { q: '지금 판매자와 연락이 되나요?', opts: ['연락됨', '답 없음·차단', '판매 글·계정 사라짐', '모름'] },
-  product: { q: '무엇을 사셨나요?', opts: ['실물', '비실물(쿠폰·상품권·티켓)', '모름'] },
+  product: { q: '무엇을 사셨나요?', opts: [
+    ['전자기기', '전자기기(휴대폰·이어폰·노트북 등)'], ['의류·잡화', '의류·잡화'], ['대형가전·가구', '대형가전·가구'],
+    ['쿠폰·상품권·티켓', '쿠폰·상품권·티켓'], ['식품', '식품'], ['기타', '기타(직접 쓰기)'], ['모름', '잘 모르겠어요'],
+  ] },
   fakePost: { q: '판매 글이 수상했던 점이 있었나요?', opts: ['남의 사진이었음', '다른 피해 글을 봄', '없음', '모름'] },
 };
 
 // 위기 단어 목록은 서버와 같이 쓰는 한 파일(shared/crisis-words.js)에서 가져온다
 import { hasCrisisWord } from './shared/crisis-words.js';
+import { parseAmountInput, formatWon } from './shared/amount.js';
 
 // ---------- 탭 안 임시 보관(sessionStorage) ----------
 // 새로고침해도 진행 상태가 이어지게 이 기기의 이 탭 안에만 잠시 보관한다(탭을 닫으면 지워진다). 서버나 다른 곳으로 보내지 않는다.
@@ -51,14 +60,14 @@ let storeOff = false;
 function persist() {
   if (storeOff) return;
   try {
-    const touched = Object.entries(state.facts).some(([k, v]) => (k === 'crisis' ? v === '있음' : v !== '모름'));
+    const touched = Object.entries(state.facts).some(([k, v]) => (k === 'crisis' ? false : v !== '모름')) || Object.values(state.trade).some(Boolean);
     if (!touched && !state.result) { sessionStorage.removeItem(STORE_KEY); return; }
     const sheet = {};
-    for (const k of ['timeline', 'amount', 'app', 'account', 'phone']) {
+    for (const k of ['item', 'timeline', 'amount', 'app', 'account', 'phone']) {
       const i = document.getElementById(`s-${k}`);
       if (i?.value) sheet[k] = k === 'account' || k === 'phone' ? maskDigits(i.value) : maskText(i.value);
     }
-    sessionStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, facts: state.facts, asked: [...state.asked], buttonMode: state.buttonMode, confirmed: state.confirmed, aiNote: state.aiNote, stage: state.stage, hasResult: Boolean(state.result), sheet }));
+    sessionStorage.setItem(STORE_KEY, JSON.stringify({ v: 1, facts: { ...state.facts, crisis: '없음' }, trade: state.trade, asked: [...state.asked], buttonMode: state.buttonMode, confirmed: state.confirmed, aiNote: state.aiNote, stage: state.stage, hasResult: Boolean(state.result), sheet }));
   } catch { /* 저장소를 못 써도 화면은 그대로 동작한다 */ }
 }
 function clearStore() { try { sessionStorage.removeItem(STORE_KEY); } catch { /* 무시 */ } }
@@ -73,6 +82,7 @@ const $ = (s) => document.querySelector(s);
 const log = $('#log');
 const state = {
   facts: Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? '없음' : '모름'])),
+  trade: emptyTrade(),
   asked: new Set(),
   buttonMode: false,
   pending: null,     // 지금 되묻는 항목
@@ -151,7 +161,17 @@ async function post(url, body) {
 }
 
 // ---------- 사실 장부(시그니처) ----------
+const tradeText = (k) => (k === 'amount' ? (state.trade.amount ? formatWon(state.trade.amount) : '') : (state.trade[k] || ''));
 const prevLedger = {};
+// 장부 한 줄. 틀린 칸은 눌러서 바로 고칠 수 있다(위기 표현 칸은 제외)
+function fixableItem(fix, label, dd) {
+  if (!fix) return el('div', { class: 'item' }, el('dt', {}, label), dd);
+  const row = el('div', { class: 'item fixable', role: 'button', tabindex: '0', 'aria-label': `${label} 고치기` }, el('dt', {}, label), dd);
+  const open = () => openLedgerFix(fix[0], fix[1]);
+  row.addEventListener('click', open);
+  row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  return row;
+}
 function renderLedger() {
   const dl = $('#ledger');
   dl.replaceChildren();
@@ -159,8 +179,14 @@ function renderLedger() {
     const v = state.facts[k];
     const unknown = v === '모름' || (k === 'crisis' && v === '없음');
     const dd = el('dd', { class: [unknown ? 'unknown' : '', k === 'crisis' && v === '있음' ? 'alert' : '', prevLedger[k] !== undefined && prevLedger[k] !== v ? 'fresh' : ''].join(' ') }, k === 'crisis' && v === '없음' ? '감지 안 됨' : v);
-    dl.append(el('div', { class: 'item' }, el('dt', {}, f.label), dd));
+    dl.append(fixableItem(k === 'crisis' ? null : ['fact', k], f.label, dd));
     prevLedger[k] = v;
+  }
+  // 거래 앱·물건·금액·결제 수단: 글에서 이해한 내용(칸 수에는 넣지 않고 아래에 따로 보여 준다)
+  for (const [k, label] of Object.entries(TRADE_LABELS)) {
+    const tv = tradeText(k);
+    dl.append(fixableItem(['trade', k], label, el('dd', { class: [tv ? '' : 'unknown', prevLedger[`t-${k}`] !== undefined && prevLedger[`t-${k}`] !== tv ? 'fresh' : ''].join(' ') }, tv || '모름')));
+    prevLedger[`t-${k}`] = tv;
   }
   const filled = Object.entries(state.facts).filter(([k, v]) => k !== 'crisis' && v !== '모름').length;
   $('#ledgerCount').textContent = `${filled} / 6칸`;
@@ -172,7 +198,7 @@ function renderLedger() {
   $('#miniList').replaceChildren(...Object.entries(FIELDS).filter(([k]) => k !== 'crisis').map(([k, f]) => {
     const v = state.facts[k];
     return el('div', { class: 'item' }, el('dt', {}, f.label), el('dd', { class: v === '모름' ? 'unknown' : '' }, v));
-  }));
+  }), ...Object.entries(TRADE_LABELS).map(([k, label]) => el('div', { class: 'item' }, el('dt', {}, label), el('dd', { class: tradeText(k) ? '' : 'unknown' }, tradeText(k) || '모름'))));
 }
 
 // ---------- 진행 상황 띠 ----------
@@ -288,14 +314,23 @@ function next() {
   classifyNow();
 }
 
+// ---------- 거래 정보(글에서 뽑은 값) ----------
+// 이미 적어 둔 값은 빈 값으로 덮지 않는다
+function mergeTrade(t = {}) {
+  for (const k of ['app', 'item', 'pay', 'when', 'who']) if (typeof t[k] === 'string' && t[k]) state.trade[k] = t[k];
+  if (Number.isInteger(t.amount) && t.amount > 0) state.trade.amount = t.amount;
+}
+const tradeLine = () => ['app', 'item', 'amount', 'pay'].map(tradeText).filter(Boolean).join(' · ');
+
 // ---------- 자유 입력 ----------
 async function onText(text) {
   user(text);
   const crisisNow = hasCrisisWord(text);
   if (crisisNow) { state.facts.crisis = '있음'; showCrisis(); renderLedger(); }
   // 결과가 나온 뒤의 글은 새 사건이 아니라 궁금한 점으로 보고 답한다. 위기 표현이 있으면 AI 에 보내지 않고 109 안내만 한다
-  if (state.result && !state.result.crisis) return crisisNow ? undefined : answerQuestion(text);
-  // 위기 표현이 든 글은 AI 로 보내지 않는다(/api/ask·/api/extract 모두). 109 안내를 먼저 보이고, 원하시면 버튼 질문으로 이어서 진행한다
+  if (state.result) return crisisNow ? undefined : answerQuestion(text);
+  // 위기 표현이 든 그 문장은 AI 로 보내지 않는다(/api/ask·/api/extract 모두). 109 안내를 먼저 보이고, 원하시면 버튼 질문으로 이어서 진행한다.
+  // 109 안내는 위기 표현이 나온 문장에서만 띄운다. 이전 문장에 위기 표현이 있었다는 이유로 다음 문장을 막지 않는다
   if (crisisNow) {
     bot('109 안내를 먼저 띄워 두었어요. 쓰신 글은 정리하지 않고, 원하시면 피해 상황 정리를 버튼으로 이어서 도와 드릴게요.');
     choiceRow([['go', '버튼으로 이어서 정리하기']], () => { state.buttonMode = true; next(); });
@@ -306,7 +341,7 @@ async function onText(text) {
   // 결과 전: 인사·감사·감정만 고정 문구로 받고, 사건 설명이면 그대로 정리한다(서버 api/ask.js 의 stage 'pre')
   {
     try {
-      const d = await post('/api/ask', { question: text, facts: state.facts, stage: 'pre' });
+      const d = await post('/api/ask', { question: text, facts: state.facts, trade: state.trade, stage: 'pre' });
       if (d.kind !== 'event') {
         wait.remove();
         showReply(d);
@@ -330,6 +365,7 @@ async function onText(text) {
     if (k === 'crisis') { if (v === '있음') state.facts.crisis = '있음'; }
     else if (v !== '모름') state.facts[k] = v;
   }
+  mergeTrade(data.trade);
   renderLedger();
   // 점검 표시는 서버가 점검 정보(debug)를 보낸 경우에만 나온다(서버 환경변수로만 켜진다. 주소에 붙여서는 켜지지 않는다)
   const DEBUG = Boolean(data.debug);
@@ -347,8 +383,8 @@ async function onText(text) {
     log.append(el('p', { class: 'ai-note' }, 'AI는 문장 정리만 하고, 판단은 정해진 기준이 해요.'));
   }
 
-  if (state.facts.crisis === '있음') {
-    showCrisis({ scroll: false }); // 서버가 위기 표현을 찾은 경우: 상자가 이미 있으면 새로 만들지 않는다
+  if (data.facts.crisis === '있음') {
+    showCrisis({ scroll: false }); // 이번 문장에서 서버가 위기 표현을 찾은 경우만: 상자가 이미 있으면 새로 만들지 않는다
     bot('109 안내를 먼저 띄워 두었어요. 원하시면 피해 상황 정리를 이어서 도와 드릴게요.');
     choiceRow([['go', '이어서 정리하기']], () => understood());
     return;
@@ -367,7 +403,7 @@ function resumeDiagnosis() {
 async function answerQuestion(text, faqId) {
   const wait = bot('답을 찾고 있어요…');
   try {
-    const d = await post('/api/ask', { question: text, facts: state.facts, stage: 'post', faqId });
+    const d = await post('/api/ask', { question: text, facts: state.facts, trade: state.trade, stage: 'post', faqId });
     wait.remove();
     showReply(d);
   } catch (e) {
@@ -389,6 +425,12 @@ function showReply(d) {
     }));
     botWide(box);
   }
+  if (d.sources?.length) {
+    // 근거: 가져온 자료의 이름·출처 주소·확인일(서버가 붙인다. AI 가 쓴 글이 아니다)
+    log.append(el('div', { class: 'sources' }, el('b', {}, '근거'), ...d.sources.map((x) => el('p', {},
+      `${x.name}${x.checked ? ` · 확인일 ${x.checked}` : ''}`,
+      ...(x.urls || []).map((u) => safeHref(u) ? el('a', { href: safeHref(u), target: '_blank', rel: 'noopener' }, ' 출처 보기') : null)))));
+  }
   if (d.notice) log.append(el('p', { class: 'meta' }, d.notice));
   if (d.related?.length && state.result) faqRow({ faq: d.related }); // 입력창 바로 위 추천 질문 칸을 바꾼다
 }
@@ -407,28 +449,46 @@ function understood(final = false) {
     selects[k] = sel;
     return el('div', { class: 'field' }, el('label', { for: `f${n}-${k}` }, FIELDS[k].label), sel);
   };
-  // 이해한 칸은 한 줄 요약으로, 「모름」인 칸은 바로 고를 수 있게 펼치고, 나머지는 「고치기」를 눌러야 펼친다
+  // 이해한 칸은 한 줄 요약으로 보여 주고 「고치기」를 눌러야 펼친다. 모르는 칸은 이 카드에서 한꺼번에 묻지 않고, 카드 확인 뒤 한 가지씩 여쭤본다
+  // (결과 직전 확인 카드에서만 「모름」 칸을 바로 고를 수 있게 펼친다)
   const known = keys.filter((k) => state.facts[k] !== '모름');
   const unknown = keys.filter((k) => state.facts[k] === '모름');
   const summary = known.length
     ? el('p', { class: 'understood-sum' }, known.map((k) => `${FIELDS[k].label} ${state.facts[k]}`).join(' · '))
     : null;
-  const openGrid = el('div', { class: 'fact-grid' }, unknown.map(field));
-  const fixGrid = el('div', { class: 'fact-grid' }, known.map(field));
-  const fix = known.length ? el('details', { class: 'understood-fix' }, el('summary', { class: 'btn outlined' }, '고칠 칸이 있어요'), fixGrid) : null;
+  const tl = tradeLine();
+  const tradeSum = tl ? el('p', { class: 'understood-sum trade-sum' }, tl) : null;
+  const openGrid = final ? el('div', { class: 'fact-grid' }, unknown.map(field)) : null;
+  const fixGrid = el('div', { class: 'fact-grid' }, (final ? known : keys).map(field));
+  // 거래 정보(앱·물건·금액·결제 수단)는 글에 쓴 것만 채워져 있고, 틀리면 여기서 고친다
+  const tin = {};
+  const tradeGrid = el('div', { class: 'fact-grid' }, Object.entries(TRADE_LABELS).map(([k, label]) => {
+    const i = el('input', { id: `t${n}-${k}`, value: k === 'amount' ? (state.trade.amount ? formatWon(state.trade.amount) : '') : (state.trade[k] || ''), placeholder: k === 'amount' ? '예: 150,000원' : '모르면 비워 두세요', maxlength: 30 });
+    if (k === 'amount') i.setAttribute('inputmode', 'numeric');
+    tin[k] = i;
+    return el('div', { class: 'field' }, el('label', { for: i.id }, label), i);
+  }));
+  const fix = el('details', { class: 'understood-fix' }, el('summary', { class: 'btn outlined' }, '고칠 칸이 있어요'), final ? null : fixGrid, final ? fixGrid : null, el('p', { class: 'understood-unk' }, '거래 정보'), tradeGrid);
   const btn = el('button', { class: 'btn primary', type: 'button' }, final ? '맞아요, 결과 보기' : '맞아요, 계속하기');
   const box = el('div', { class: 'understood' },
     el('h3', {}, final ? '이렇게 정리했어요. 맞나요?' : '이렇게 이해했어요'),
     el('p', { class: 'sub' }, final
       ? '다 맞으면 아래 버튼을 눌러 주세요. 잘못된 칸이 있으면 「고칠 칸이 있어요」를 눌러 고쳐 주세요.'
-      : '틀린 칸은 고쳐 주세요. 「모름」인 칸은 버튼으로 다시 여쭤볼게요.'),
-    summary, unknown.length ? el('p', { class: 'understood-unk' }, '아직 모르는 칸') : null, unknown.length ? openGrid : null, fix, btn);
+      : `틀린 칸은 「고칠 칸이 있어요」에서 고쳐 주세요.${unknown.length ? ' 아직 모르는 칸은 한 가지씩 여쭤볼게요.' : ''}`),
+    tradeSum, summary, final && unknown.length ? el('p', { class: 'understood-unk' }, '아직 모르는 칸') : null, final && unknown.length ? openGrid : null, fix, btn);
   botWide(box);
   focusNew(box.querySelector('h3'));
   const nav = final ? navRow() : null;
   btn.addEventListener('click', () => {
+    // 금액은 숫자로 읽을 수 있어야 한다(쓰다 만 글자는 돌려보내 고치게 한다)
+    const amt = tin.amount.value.trim();
+    const amount = parseAmountInput(amt);
+    if (amt && amount == null && amt !== '모름') { toast('금액은 숫자로 적어 주세요. 예: 150,000원'); tin.amount.focus(); return; }
     nav?.remove();
-    for (const k of keys) { state.facts[k] = selects[k].value; selects[k].disabled = true; }
+    for (const k of keys) { if (selects[k]) { state.facts[k] = selects[k].value; selects[k].disabled = true; } }
+    for (const k of ['app', 'item', 'pay']) { state.trade[k] = tin[k].value.trim().slice(0, 30); }
+    state.trade.amount = amount;
+    Object.values(tin).forEach((i) => (i.disabled = true));
     btn.disabled = true;
     box.classList.add('frozen');
     renderLedger();
@@ -438,14 +498,47 @@ function understood(final = false) {
   });
 }
 
+// ---------- 장부 칸 눌러 고치기 ----------
+// 왼쪽 정리 칸을 누르면 그 칸만 고칠 수 있는 작은 카드를 대화에 띄운다
+function openLedgerFix(kind, key) {
+  const label = kind === 'trade' ? TRADE_LABELS[key] : FIELDS[key].label;
+  const id = `lf-${kind}-${key}-${++understoodSeq}`;
+  const input = kind === 'trade'
+    ? el('input', { id, value: tradeText(key), placeholder: key === 'amount' ? '예: 150,000원' : '모르면 비워 두세요', maxlength: 30 })
+    : el('select', { id }, FIELDS[key].values.map((v) => { const o = el('option', { value: v }, v); if (state.facts[key] === v) o.selected = true; return o; }));
+  const go = el('button', { class: 'btn primary', type: 'button' }, '이 값으로 고치기');
+  const box = el('div', { class: 'understood' }, el('h3', {}, `${label} 고치기`), el('div', { class: 'field' }, el('label', { for: id }, label), input), go);
+  botWide(box); input.focus();
+  go.addEventListener('click', async () => {
+    if (kind === 'trade') {
+      const v = input.value.trim();
+      if (key === 'amount') {
+        const a = parseAmountInput(v);
+        if (v && a == null) return toast('금액은 숫자로 적어 주세요. 예: 150,000원');
+        state.trade.amount = a;
+      } else state.trade[key] = v.slice(0, 30);
+      // 정리표 칸이 비어 있으면 같이 채워 준다(이미 적은 값은 건드리지 않는다)
+      const sheetId = { app: 's-app', item: 's-item', amount: 's-amount' }[key];
+      const sin = sheetId && document.getElementById(sheetId);
+      if (sin && !sin.value.trim()) { sin.value = key === 'amount' ? (state.trade.amount ? formatWon(state.trade.amount) : '') : v; sin.dispatchEvent(new Event('input')); }
+      input.disabled = true; go.disabled = true; box.classList.add('frozen');
+      renderLedger();
+      if (state.result && key === 'amount') await reclassify(null, null, `${label}: ${v || '모름'}으로 고쳤어요`);
+    } else {
+      input.disabled = true; go.disabled = true; box.classList.add('frozen');
+      if (state.result) await reclassify(key, input.value);
+      else { state.facts[key] = input.value; state.confirmed = false; renderLedger(); }
+    }
+  });
+}
+
 // ---------- 분류와 결과 ----------
 async function classifyNow() {
   let r;
-  try { r = await post('/api/classify', { facts: state.facts }); }
+  try { r = await post('/api/classify', { facts: state.facts, amount: state.trade.amount }); }
   catch (e) { return bot(`${e?.timeout ? '잠시 연결이 안 돼요.' : '잠시 문제가 생겼어요.'} 조금 뒤 다시 시도하거나 365센터 ☎142-235로 문의해 주세요.`); }
   state.result = r;
   persist();
-  if (r.crisis) showCrisis({ scroll: false });
   const g = r.guide;
   const isFraud = r.result === 'fraud';
   // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 준다.
@@ -455,7 +548,7 @@ async function classifyNow() {
   const steps = hasNext
     ? el('ul', { class: 'then-list' }, g.steps.slice(1).map((s) => el('li', {}, firstSentence(s))))
     : el('ol', {}, g.steps.slice(1).map((s) => el('li', {}, s))); // 정리표가 없는 결과(범위 밖)는 이 목록이 전부라 그대로 둔다
-  if (isFraud && state.facts.product.startsWith('비실물') && g.nonPhysical) steps.append(el('li', {}, g.nonPhysical));
+  if (isFraud && isNonPhysical(state.facts.product) && g.nonPhysical) steps.append(el('li', {}, g.nonPhysical));
   const box = el('section', { class: `result ${g.color}` },
     el('span', { class: 'badge' }, g.label),
     el('h3', {}, headline(r)),
@@ -465,6 +558,7 @@ async function classifyNow() {
     whyBox(r),
     g.steps.length > 1 ? el('h4', { class: 'then-label' }, hasNext ? '그다음 할 일(자세한 방법은 아래 단계에)' : '그다음 할 일') : null, steps,
     el('div', { class: 'orgs' }, g.orgs.map((o) => el('div', { class: 'org' }, el('b', {}, o.name), safeHref(o.link) ? el('a', { href: safeHref(o.link), target: '_blank', rel: 'noopener' }, o.how) : el('span', {}, o.how)))),
+    r.money ? moneyBox(r.money) : null,
     el('p', { class: 'disclaimer' }, '※ 이 안내는 법적 판단이 아닙니다. 사기 여부는 수사기관이, 분쟁은 조정 기관이 판단해요.'),
   );
   const resultMsg = botWide(box);
@@ -494,6 +588,14 @@ async function classifyNow() {
   });
 }
 
+// 금액에 따른 안내(서버 api/_lib/money.js 가 확인된 자료만으로 만든 문장)
+function moneyBox(m) {
+  return el('div', { class: 'money' },
+    el('h4', {}, '금액으로 보는 안내'),
+    ...m.lines.map((t) => el('p', {}, t)),
+    el('p', { class: 'money-src' }, `${m.notice} 근거: ${m.source.name}(확인일 ${m.source.checked})`));
+}
+
 // 「왜 이렇게 안내했나요?」: 판단 이유 + 판단에 쓴 칸과 고른 값 + 「모름」으로 남은 칸(고치면 다시 안내)
 function whyBox(r) {
   const box = el('div', { class: 'why' }, el('span', { class: 'why-label' }, '왜 이렇게 안내했나요?'), el('p', {}, r.ruleText));
@@ -521,13 +623,13 @@ function whyBox(r) {
 }
 
 // 고친 값으로 결과를 다시 만든다: 이전 결과 묶음을 치우고, 적어 둔 정리표 칸은 그대로 다시 채운다(사진은 이 화면 메모리에 그대로 있다)
-async function reclassify(key, value) {
+async function reclassify(key, value, msg) {
   const keep = rawSheetValues();
-  state.facts[key] = value;
+  if (key) state.facts[key] = value;
   renderLedger();
   if (state.resultNode) { while (log.lastElementChild && log.lastElementChild !== state.resultNode) log.lastElementChild.remove(); state.resultNode.remove(); }
   photoViews.clear(); state.onPhotos = null; state.result = null; state.resultNode = null;
-  user(`${FIELDS[key].label}: ${value}으로 고쳤어요`);
+  user(msg || `${FIELDS[key].label}: ${value}으로 고쳤어요`);
   await classifyNow();
   applySheetValues(keep);
 }
@@ -547,8 +649,9 @@ function draftBox() {
     el('div', { class: 'row', style: 'margin-top:12px' }, el('button', { class: 'btn outlined', type: 'button', onclick: () => copy(ta.value) }, '메시지 복사')));
 }
 
-// ---------- 증거 정리표(6칸 고정) ----------
+// ---------- 증거 정리표 ----------
 const SHEET_INPUTS = [
+  ['item', '물건 이름', '예: 에어팟4'],
   ['timeline', '사건 타임라인', '예: 10/02 14:10 150,000원 계좌이체', true],
   ['amount', '피해 금액', '예: 150,000원 (계좌이체 1회)'],
   ['app', '거래 앱 / 닉네임 / 프로필 ID', '예: OO 앱 / OO마켓 / #ab12cd'],
@@ -561,17 +664,30 @@ function stamp() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// 정리표에 들어가는 거래 정보 4줄(+송금 방법). 값이 없으면 「모름」
+function tradeRows(v) {
+  const val = (x) => (x && String(x).trim()) || '모름';
+  return [
+    ['거래 앱', val(state.trade.app)],
+    ['물건', val(v.item)],
+    ['금액', val(v.amount)],
+    ['결제 수단', val(state.trade.pay)],
+    ...(state.facts.payment !== '모름' ? [['송금 방법', state.facts.payment]] : []),
+  ];
+}
+
 function sheetText(r, v, files = []) {
   const g = r.guide, val = (x) => (x && x.trim()) || '모름';
   const line = '='.repeat(50);
   const orgs = g.orgs.map((o, i) => `${'①②③④⑤'[i]} ${o.name} : ${o.how}${o.link ? ` ${o.link.replace(/^https?:\/\//, '')}` : ''}`);
   const tl = val(v.timeline).split('\n').map((s) => `   - ${s}`).join('\n');
   return [
-    line, '[중고거래 피해 대응 길잡이 · 시제품] 중고거래 피해 제출용 증거 정리표', line,
+    line, '[중고거래 피해 대응 길잡이] 중고거래 피해 제출용 증거 정리표', line,
     `작성일시 : ${stamp()} (중고거래 피해 대응 길잡이)`, '',
     `1. 진단 결과 : ${g.label} (이유: ${r.ruleText})`, '',
     '2. 사건 타임라인', tl, '',
-    `3. 피해 금액 : ${val(v.amount)}${state.facts.payment !== '모름' ? ` / 송금 방법: ${state.facts.payment}` : ''}`, '',
+    '3. 거래 정보와 피해 금액',
+    ...tradeRows(v).map(([l, x]) => `   - ${l} : ${x}`), '',
     '4. 상대방 정보',
     `   - 거래 앱 / 닉네임 / 프로필 ID : ${val(v.app)}`,
     `   - 입금 계좌 : ${val(v.account)}`,
@@ -643,12 +759,12 @@ function pdfNode(r, v, files) {
   const orgs = g.orgs.map((o, i) => line(`${'①②③④⑤'[i]} ${o.name} : ${o.how}${o.link ? ` (${o.link.replace(/^https?:\/\//, '')})` : ''}`));
   return el('div', { style: 'position:fixed;left:-10000px;top:0;width:794px;padding:0 44px;box-sizing:border-box;background:#fff;color:#000;font-family:var(--font);' },
     el('header', { style: 'padding-top:4px;margin-bottom:14px;' },
-      el('p', { style: 'font-size:12px;color:#666;margin:0;' }, '중고거래 피해 대응 길잡이 · 시제품(공식 서비스 아님)'),
+      el('p', { style: 'font-size:12px;color:#666;margin:0;' }, '중고거래 피해 대응 길잡이'),
       el('h1', { style: 'font-size:22px;margin:2px 0 4px;' }, '증거 정리표'),
       el('p', { style: 'font-size:12px;color:#666;margin:0;' }, `작성일시 ${stamp()}`)),
     sec('1. 진단 결과', line(`${g.label}`), line(`이유: ${r.ruleText}`)),
     sec('2. 사건 타임라인', ...tl),
-    sec('3. 피해 금액', line(`${val(v.amount)}${state.facts.payment !== '모름' ? ` / 송금 방법: ${state.facts.payment}` : ''}`)),
+    sec('3. 거래 정보와 피해 금액', ...tradeRows(v).map(([l, x]) => line(`${l} : ${x}`))),
     sec('4. 상대방 정보', line(`거래 앱 / 닉네임 / 프로필 ID : ${val(v.app)}`), line(`입금 계좌 : ${val(v.account)}`), line(`연락처 : ${val(v.phone)}`)),
     sec('5. 필수 첨부 증거 체크리스트', ...g.checklist.map((c) => line(`☐ ${c}`)),
       ...(files.length ? [line(`첨부한 사진 ${files.length}장: ${files.map((f) => f.name).join(', ')}`)] : [])),
@@ -779,6 +895,11 @@ function sheetBox(r) {
     formatting = true; inputs.amount.dispatchEvent(new Event('input')); formatting = false;
   });
 
+  // 글에서 이해한 값을 미리 채운다(이용자가 직접 고칠 수 있다). 계좌·전화번호는 미리 채우지 않는다
+  if (state.trade.item) inputs.item.value = state.trade.item;
+  if (state.trade.amount) inputs.amount.value = formatWon(state.trade.amount);
+  if (state.trade.app || state.trade.who) inputs.app.value = [state.trade.app, state.trade.who].filter(Boolean).join(' / ');
+
   const pre = el('pre', { 'aria-label': '정리표 미리보기' });
   const values = () => Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
   const files = () => state.photos.map((p) => p.file);
@@ -838,7 +959,7 @@ function sheetBox(r) {
 
   const lead = r.result === 'unclear'
     ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요.'
-    : '기관에 낼 서류예요. 6칸을 채우면 됩니다.';
+    : '기관에 낼 서류예요. 칸을 모두 채우면 됩니다.';
   const docIcon = el('span', { class: 'sheet-icon', 'aria-hidden': 'true' });
   docIcon.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>';
   const box = el('div', { class: 'sheet' },
@@ -863,11 +984,11 @@ function sheetBox(r) {
 function nextSteps(r) {
   const link = (name) => r.guide.orgs.find((o) => o.name.includes(name))?.link;
   const call365 = { label: '☎ 142-235 전화하기', href: 'tel:142235' };
-  // 모든 결과의 1번 할 일: 증거 정리표 채우기(6칸을 다 채우면 자동으로 체크된다)
+  // 모든 결과의 1번 할 일: 증거 정리표 채우기(칸을 다 채우면 자동으로 체크된다)
   const sheetStep = {
     key: 'sheet',
     title: '증거 정리표 채우기',
-    text: r.result === 'unclear' ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요. 6칸을 채우면 자동으로 체크돼요.' : '기관에 낼 서류예요. 6칸을 채우면 자동으로 체크돼요.',
+    text: r.result === 'unclear' ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요. 칸을 모두 채우면 자동으로 체크돼요.' : '기관에 낼 서류예요. 칸을 모두 채우면 자동으로 체크돼요.',
     action: { label: '정리표 칸 채우기', onclick: openSheetFold },
   };
   // 정리표 5번(첨부 증거)을 먼저 갖춘 뒤에 기관으로 간다 — 바로 신고부터 안내하지 않는다
@@ -957,7 +1078,7 @@ function nextBox(r) {
     return li;
   }));
   refreshProgress();
-  // 정리표 6칸을 다 채우면 1번 할 일이 자동으로 체크된다(직접 눌러도 된다)
+  // 정리표 칸을 다 채우면 1번 할 일이 자동으로 체크된다(직접 눌러도 된다)
   if (sheetListener) window.removeEventListener('sheet-progress', sheetListener);
   let auto = false;
   sheetListener = (e) => {
@@ -1040,6 +1161,10 @@ function summaryText() {
   return [
     '[길잡이 정리 내용]',
     ...Object.entries(FIELDS).map(([k, x]) => `- ${x.label}: ${f[k]}`),
+    `- 거래 앱 : ${tradeText('app') || '모름'}`,
+    `- 물건 : ${tradeText('item') || '모름'}`,
+    `- 금액 : ${tradeText('amount') || '모름'}`,
+    `- 결제 수단 : ${tradeText('pay') || '모름'}`,
     `- 진단: ${r ? `${r.guide.label}` : '아직 진단 전'}`,
     state.aiNote ? `- 정리 방식: ${state.aiNote}` : '- 정리 방식: 버튼 답변',
   ].join('\n');
@@ -1072,6 +1197,7 @@ function resetAll() {
   state.unsaved = false;
   clearStore();
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? '없음' : '모름']));
+  state.trade = emptyTrade();
   state.asked = new Set(); state.buttonMode = false; state.pending = null; state.result = null; state.resultNode = null; state.downloadSheet = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
   log.replaceChildren();
   $('#suggest').replaceChildren(); $('#suggest').hidden = true; $('#input').placeholder = PLACEHOLDER_START; $('#input').rows = 2;
@@ -1104,10 +1230,23 @@ function start() {
   const common = [
     ['돈은 보냈는데 물건이 안 와요', { receipt: '못 받음' }],
     ['받은 물건이 설명과 달라요', { receipt: '설명과 상태가 다름' }],
-    ['쿠폰·상품권이 안 돼요', { receipt: '쿠폰·번호가 이미 사용됨·없음', product: '비실물(쿠폰·상품권·티켓)' }],
+    ['쿠폰·상품권이 안 돼요', { receipt: '쿠폰·번호가 이미 사용됨·없음', product: '쿠폰·상품권·티켓' }],
+  ];
+  // 산 물건의 종류로 시작하기: 고른 종류는 이미 안 것으로 보고 다시 묻지 않는다
+  const byProduct = [
+    ['전자기기(휴대폰·이어폰·노트북 등)', '전자기기'], ['의류·잡화', '의류·잡화'], ['대형가전·가구', '대형가전·가구'],
+    ['쿠폰·상품권·티켓', '쿠폰·상품권·티켓'], ['식품', '식품'], ['기타(직접 쓰기)', '기타'], ['잘 모르겠어요', '모름'],
   ];
   log.append(el('p', { class: 'start-label' }, '자주 겪는 상황이라면 눌러 주세요'));
   log.append(el('div', { class: 'choices start-common' }, common.map(([label, preset]) => el('button', { class: 'chip', type: 'button', onclick: () => startButtonFlow({ label, preset }) }, label))));
+  log.append(el('p', { class: 'start-label' }, '무엇을 사셨나요?'));
+  const productRow = el('div', { class: 'choices start-common' }, byProduct.map(([label, value]) => el('button', { class: 'chip', type: 'button', onclick: () => startButtonFlow({ label, preset: { product: value } }) }, label)));
+  log.append(productRow);
+  // 마지막 칩 줄과 입력창 사이를 16px 이상 띄운다(입력창이 화면 아래에 겹쳐 떠 있어서 칩이 입력창에 닿아 보이지 않게)
+  requestAnimationFrame(() => {
+    const over = productRow.getBoundingClientRect().bottom + 16 - $('.composer-wrap').getBoundingClientRect().top;
+    if (over > 0) window.scrollBy(0, over);
+  });
 }
 
 function startButtonFlow(pick) {
@@ -1115,6 +1254,7 @@ function startButtonFlow(pick) {
   log.querySelectorAll('.choices button:not(.start), .understood button, .understood select').forEach((b) => (b.disabled = true));
   const crisis = state.facts.crisis;
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, k === 'crisis' ? crisis : '모름']));
+  state.trade = emptyTrade();
   state.asked = new Set(); state.pending = null; state.result = null; state.aiNote = ''; state.confirmed = false; state.hist = []; resetPhotos(); setStage(1, { reset: true });
   state.buttonMode = true;
   $('#suggest').replaceChildren(); $('#suggest').hidden = true; $('#input').placeholder = PLACEHOLDER_START; $('#input').rows = 2;
@@ -1186,11 +1326,12 @@ document.addEventListener('click', async (e) => {
 
 async function restoreSession(d) {
   state.facts = Object.fromEntries(Object.keys(FIELDS).map((k) => [k, FIELDS[k].values.includes(d.facts[k]) ? d.facts[k] : (k === 'crisis' ? '없음' : '모름')]));
+  state.trade = { ...emptyTrade(), ...(d.trade || {}) };
   state.asked = new Set(d.asked || []); state.buttonMode = Boolean(d.buttonMode); state.confirmed = Boolean(d.confirmed); state.aiNote = d.aiNote || '';
   setStage(d.stage || 1, { reset: true, sheet: true });
   renderLedger();
   bot('새로고침했지만 하던 내용을 이어서 보여 드려요. 이 기기의 이 탭 안에만 잠시 보관되어 있던 내용이고, 탭을 닫으면 지워져요.');
-  if (state.facts.crisis === '있음') showCrisis({ scroll: false });
+  // 새로고침 뒤에는 109 안내를 다시 띄우지 않는다(위기 표현은 저장하지 않는다). 새 문장에 위기 표현이 나오면 그때 띄운다
   if (d.hasResult) {
     await classifyNow();
     if (applySheetValues(d.sheet)) {
