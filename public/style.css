@@ -448,3 +448,10 @@ html.large { font-size: 120%; }
 .mini-ledger .trade-info > summary::after { content: ' ▾'; }
 .mini-ledger .trade-info[open] > summary::after { content: ' ▴'; }
 .mini-ledger .trade-info dl { padding: 0 0 0.25rem; }
+
+/* 추천 질문 줄: 넓은 화면은 줄바꿈해서 다 보이게, 좁은 화면은 옆으로 밀게 하고 끝을 흐리게 해 더 있다는 걸 알려 준다 */
+.suggest.more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+@media (min-width: 861px) {
+  .suggest { flex-wrap: wrap; overflow-x: visible; overflow-y: auto; max-height: 9.5rem; }
+  .suggest .chip { white-space: normal; text-align: left; }
+}
