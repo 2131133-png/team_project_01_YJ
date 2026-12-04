@@ -173,32 +173,40 @@ function fixableItem(fix, label, dd) {
   return row;
 }
 function renderLedger() {
+  // 「6칸」 카드에는 진단에 쓰는 6칸만 보여 준다(칸 수와 보이는 줄 수를 같게). 위기 표현은 109 안내 상자로 따로 보이므로 여기에 넣지 않는다
   const dl = $('#ledger');
   dl.replaceChildren();
   for (const [k, f] of Object.entries(FIELDS)) {
+    if (k === 'crisis') { prevLedger[k] = state.facts[k]; continue; }
     const v = state.facts[k];
-    const unknown = v === '모름' || (k === 'crisis' && v === '없음');
-    const dd = el('dd', { class: [unknown ? 'unknown' : '', k === 'crisis' && v === '있음' ? 'alert' : '', prevLedger[k] !== undefined && prevLedger[k] !== v ? 'fresh' : ''].join(' ') }, k === 'crisis' && v === '없음' ? '감지 안 됨' : v);
-    dl.append(fixableItem(k === 'crisis' ? null : ['fact', k], f.label, dd));
+    const dd = el('dd', { class: [v === '모름' ? 'unknown' : '', prevLedger[k] !== undefined && prevLedger[k] !== v ? 'fresh' : ''].join(' ') }, v);
+    dl.append(fixableItem(['fact', k], f.label, dd));
     prevLedger[k] = v;
   }
-  // 거래 앱·물건·금액·결제 수단: 글에서 이해한 내용(칸 수에는 넣지 않고 아래에 따로 보여 준다)
-  for (const [k, label] of Object.entries(TRADE_LABELS)) {
+  // 거래 앱·물건·금액·결제 수단: 글에서 이해한 참고 내용. 칸 수에 넣지 않고 접힌 칸 안에 따로 둔다
+  const tradeRows = Object.entries(TRADE_LABELS).map(([k, label]) => {
     const tv = tradeText(k);
-    dl.append(fixableItem(['trade', k], label, el('dd', { class: [tv ? '' : 'unknown', prevLedger[`t-${k}`] !== undefined && prevLedger[`t-${k}`] !== tv ? 'fresh' : ''].join(' ') }, tv || '모름')));
+    const row = fixableItem(['trade', k], label, el('dd', { class: [tv ? '' : 'unknown', prevLedger[`t-${k}`] !== undefined && prevLedger[`t-${k}`] !== tv ? 'fresh' : ''].join(' ') }, tv || '모름'));
     prevLedger[`t-${k}`] = tv;
-  }
+    return row;
+  });
+  $('#tradeList').replaceChildren(...tradeRows);
+  const tradeKnown = Object.keys(TRADE_LABELS).filter((k) => tradeText(k)).length;
+  const tradeSum = `이해한 거래 정보 ${tradeKnown}가지 (칸 수에는 안 들어가요)`;
+  $('#tradeSum').textContent = tradeSum;
   const filled = Object.entries(state.facts).filter(([k, v]) => k !== 'crisis' && v !== '모름').length;
   $('#ledgerCount').textContent = `${filled} / 6칸`;
 
-  // 휴대폰용 띠: 같은 내용을 짧게(위기 칸은 109 상자로 따로 보이므로 뺌)
+  // 휴대폰용 띠: 같은 내용을 짧게
   $('#miniCount').textContent = `${filled} / 6칸`;
   $('#miniBar').style.width = `${(filled / 6) * 100}%`;
   persist();
   $('#miniList').replaceChildren(...Object.entries(FIELDS).filter(([k]) => k !== 'crisis').map(([k, f]) => {
     const v = state.facts[k];
     return el('div', { class: 'item' }, el('dt', {}, f.label), el('dd', { class: v === '모름' ? 'unknown' : '' }, v));
-  }), ...Object.entries(TRADE_LABELS).map(([k, label]) => el('div', { class: 'item' }, el('dt', {}, label), el('dd', { class: tradeText(k) ? '' : 'unknown' }, tradeText(k) || '모름'))));
+  }));
+  $('#miniTradeSum').textContent = tradeSum;
+  $('#miniTradeList').replaceChildren(...Object.entries(TRADE_LABELS).map(([k, label]) => el('div', { class: 'item' }, el('dt', {}, label), el('dd', { class: tradeText(k) ? '' : 'unknown' }, tradeText(k) || '모름'))));
 }
 
 // ---------- 진행 상황 띠 ----------
