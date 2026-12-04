@@ -3,12 +3,14 @@
 // 키가 없거나 조회에 실패하면 국가법령정보센터 원문 주소만 돌려준다(화면이 이 주소로 안내).
 // 보안: guides.js 에 실린 법령·조문만 조회한다(아무 주소나 대신 불러 주지 않는다).
 import { GUIDES } from './_lib/guides.js';
+import { TOPICS } from './_lib/lawtopics.js';
 import { cache, lawUrl, fetchArticle } from './_lib/lawfetch.js';
 
 const ALLOWED = new Map();
 for (const g of Object.values(GUIDES)) {
   for (const l of g.laws || []) ALLOWED.set(`${l.name}|${l.jo.no}|${l.jo.branch || ''}`, l);
 }
+for (const t of TOPICS) for (const l of t.laws) ALLOWED.set(`${l.name}|${l.jo.no}|${l.jo.branch || ''}`, l); // 질문 답변에서 원문을 읽는 조문도 허용 목록에 둔다
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST 만 받아요' });
