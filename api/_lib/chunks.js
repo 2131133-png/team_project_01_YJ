@@ -73,3 +73,17 @@ export function findChunks(text, { n = 3, minScore = 4, product = '' } = {}) {
     .sort((a, b) => b.score - a.score)
     .slice(0, n);
 }
+
+// 결과 화면의 「근거: 문서 이름 (출처 주소)」 한 줄. 이름은 조각 첫 줄의 「출처:」 값, 주소는 같은 문서의 「문서정보」 조각에서 가져온다.
+// parts: 조각 파일 이름의 앞부분(여러 개면 각각 하나씩 찾는다). 못 찾으면 그 항목은 빼서 없는 문서를 근거로 대지 않는다
+export function basisOf(parts = []) {
+  const list = loadChunks();
+  const out = [];
+  for (const p of parts) {
+    const c = list.find((x) => x.name.startsWith(p));
+    if (!c || !c.source) continue;
+    if (out.some((o) => o.name === c.source)) continue;
+    out.push({ name: c.source, urls: c.meta?.urls || [], checked: c.meta?.checked || '' });
+  }
+  return out;
+}

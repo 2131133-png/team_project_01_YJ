@@ -455,3 +455,9 @@ html.large { font-size: 120%; }
   .suggest { flex-wrap: wrap; overflow-x: visible; overflow-y: auto; max-height: 9.5rem; }
   .suggest .chip { white-space: normal; text-align: left; }
 }
+
+/* 사기·분쟁이 아닌 결과: 증거 정리표는 접어 두고 근거 한 줄을 보인다 */
+.result-basis { font-size: 0.875rem; color: var(--g700); margin: 0.5rem 0 0; overflow-wrap: anywhere; }
+.result-basis a { color: inherit; text-decoration: underline; }
+.soft-sheet { align-self: stretch; width: 100%; }
+.soft-sheet > summary { cursor: pointer; font-weight: 600; padding: 0.75rem 0; min-height: 2.75rem; }

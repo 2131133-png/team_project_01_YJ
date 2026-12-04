@@ -4,7 +4,10 @@
 // 어떤 조문을 볼지는 아래 목록에 적은 것만(아무 법령이나 대신 불러 주지 않는다).
 import { cache, fetchArticle, lawUrl } from './lawfetch.js';
 
-const TOPICS = [
+export const TOPICS = [
+  // 공소시효: 원문(LAW_OC)을 읽을 수 있을 때만 원문 안의 기간으로 답한다. 못 읽으면 숫자 없는 안내 조각(대한법률구조공단 ☎132)으로 간다
+  { key: 'prescription', test: /공소\s?시효|시효.{0,6}(몇|얼마|기간|언제)|언제까지.{0,6}(고소|신고)/,
+    laws: [{ name: '형사소송법', jo: { no: 249 } }, { name: '형사소송법', jo: { no: 252 } }, { name: '형법', jo: { no: 347 } }] },
   { key: 'seizure', needsLaw: true, test: /가압류|돈.{0,6}묶|계좌.{0,6}(묶|동결)|재산.{0,6}(묶|동결)/,
     laws: [{ name: '민사집행법', jo: { no: 276 } }, { name: '민사집행법', jo: { no: 277 } }] },
   { key: 'minor', needsLaw: true, test: /미성년|청소년|촉법|중학생|고등학생|만\s?1[0-9]세/,

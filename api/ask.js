@@ -118,7 +118,9 @@ export default async function handler(req, res) {
       const pick = pickAnswer(question, key, facts.product);
       if (pick) return res.status(200).json({ ...(await replyFrom(pick, question, c, g, facts, key, trade)), resume: true, crisisWord });
     }
-    if (intent.kind === 'event') return res.status(200).json({ kind: 'event', prefix: intent.emotion ? eventPrefix() : null });
+    // 질문 형태인데 답변 자료에서 못 찾은 경우: 사건 설명으로도 안 읽히면 화면이 이 안내를 대신 보여 준다(빈 확인 카드를 띄우지 않는다)
+    const unfound = isQuestionLike(question) ? { ...notFound(key), answer: '안내 문서에 없는 내용이에요. 온라인피해 365센터 ☎142-235(월~금 09:00~12:00, 13:00~18:00)로 문의하시거나, 누리집 www.helpos.kr 온라인 상담(24시간 신청)을 이용해 주세요.', mode: 'demo' } : null;
+    if (intent.kind === 'event') return res.status(200).json({ kind: 'event', prefix: intent.emotion ? eventPrefix() : null, unfound });
     const fixed = fixedReply(intent);
     if (fixed) return res.status(200).json({ ...fixed, mode: 'fixed', crisisWord });
     return res.status(200).json({ kind: 'event', prefix: null });

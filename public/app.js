@@ -6,10 +6,10 @@ const PRODUCT_VALUES = ['전자기기', '의류·잡화', '대형가전·가구'
 const isNonPhysical = (p) => p === '쿠폰·상품권·티켓'; // 기존 실물/비실물 분류: 쿠폰·상품권·티켓만 비실물
 const FIELDS = {
   crisis:    { label: '위기 표현', values: ['있음', '없음'] },
-  situation: { label: '상황 구분', values: ['중고거래 피해', '착오송금', '보이스피싱 등 다른 피해', '모름'] },
+  situation: { label: '상황 구분', values: ['중고거래 피해', '착오송금', '보이스피싱 등 다른 피해', '거래 전 불안', '해결됨', '판매자 입장', '모름'] },
   payment:   { label: '송금 방법', values: ['계좌이체', '플랫폼 안전결제', '직거래 현장 결제', '모름'] },
-  receipt:   { label: '수령 상태', values: ['못 받음', '배송 중이라고 함', '설명과 상태가 다름', '전혀 다른 물건이 옴', '배송 중 파손', '쿠폰·번호가 이미 사용됨·없음', '모름'] },
-  contact:   { label: '연락 상태', values: ['연락됨', '답 없음·차단', '판매 글·계정 사라짐', '모름'] },
+  receipt:   { label: '수령 상태', values: ['못 받음', '배송 중이라고 함', '설명과 상태가 다름', '전혀 다른 물건이 옴', '배송 중 파손', '쿠폰·번호가 이미 사용됨·없음', '정상 수령', '단순 변심', '모름'] },
+  contact:   { label: '연락 상태', values: ['연락됨', '답이 아직 없음', '차단·연락 끊김', '판매 글·계정 사라짐', '모름'] },
   fakePost:  { label: '가짜 판매 글 정황', values: ['남의 사진이었음', '다른 피해 글을 봄', '없음', '모름'] },
   product:   { label: '상품 종류', values: PRODUCT_VALUES },
 };
@@ -23,6 +23,9 @@ const QUESTIONS = {
     ['중고거래 피해', '중고 물건을 사고 돈을 보냈는데 문제가 생겼어요'],
     ['착오송금', '계좌번호나 금액을 잘못 입력해서 보냈어요'],
     ['보이스피싱 등 다른 피해', '문자·전화를 받고 인증번호를 알려 주거나 링크를 눌렀어요'],
+    ['거래 전 불안', '거래 전인데 불안해요'],
+    ['해결됨', '문제가 해결됐어요(확인만 하고 싶어요)'],
+    ['판매자 입장', '판매자인데 문제가 있어요'],
     ['모름', '잘 모르겠어요'],
   ] },
   // 첫 질문에 '잘 모르겠어요'를 고른 분께 한 번 더 쉽게 묻는다(값은 상황 구분 칸에 들어감)
@@ -34,9 +37,13 @@ const QUESTIONS = {
   receipt: { q: '물건은 받으셨나요?', opts: [
     ['못 받음', '못 받음'], ['배송 중이라고 함', '아직 배송 중이라고 함'], ['설명과 상태가 다름', '받았는데 설명과 다름'],
     ['전혀 다른 물건이 옴', '전혀 다른 물건이 옴'], ['배송 중 파손', '배송 중 파손됨'],
-    ['쿠폰·번호가 이미 사용됨·없음', '쿠폰·번호가 이미 사용됐거나 없음'], ['모름', '잘 모르겠어요'],
+    ['쿠폰·번호가 이미 사용됨·없음', '쿠폰·번호가 이미 사용됐거나 없음'],
+    ['정상 수령', '정상 수령·문제 없음'], ['단순 변심', '단순 변심으로 돌려주고 싶음'], ['모름', '잘 모르겠어요'],
   ] },
-  contact: { q: '지금 판매자와 연락이 되나요?', opts: ['연락됨', '답 없음·차단', '판매 글·계정 사라짐', '모름'] },
+  contact: { q: '지금 판매자와 연락이 되나요?', opts: [
+    ['연락됨', '연락됨(답이 늦어요)'], ['답이 아직 없음', '답이 아직 없어요(연락은 끊기지 않음)'],
+    ['차단·연락 끊김', '차단당했거나 연락이 끊겼어요'], ['판매 글·계정 사라짐', '판매 글·계정이 사라졌어요'], ['모름', '잘 모르겠어요'],
+  ] },
   product: { q: '무엇을 사셨나요?', opts: [
     ['전자기기', '전자기기(휴대폰·이어폰·노트북 등)'], ['의류·잡화', '의류·잡화'], ['대형가전·가구', '대형가전·가구'],
     ['쿠폰·상품권·티켓', '쿠폰·상품권·티켓'], ['식품', '식품'], ['기타', '기타(직접 쓰기)'], ['모름', '잘 모르겠어요'],
@@ -309,7 +316,7 @@ function missing() {
   }
   if (f.situation !== '중고거래 피해') return [];
   // 연락 상태와 상관없이 이미 분류가 정해지는 정보(다른 물건·남의 사진·이미 쓴 쿠폰)가 나왔으면 남은 질문은 건너뛴다
-  if (['전혀 다른 물건이 옴', '쿠폰·번호가 이미 사용됨·없음'].includes(f.receipt) || ['남의 사진이었음', '다른 피해 글을 봄'].includes(f.fakePost)) return [];
+  if (['전혀 다른 물건이 옴', '쿠폰·번호가 이미 사용됨·없음', '정상 수령', '단순 변심'].includes(f.receipt) || ['남의 사진이었음', '다른 피해 글을 봄'].includes(f.fakePost)) return [];
   const keys = ['payment', 'receipt', 'contact', 'product'];
   if (state.buttonMode) keys.push('fakePost'); // 자유 입력에서는 되묻지 않음(기획서)
   return keys.filter((k) => f[k] === '모름' && !state.asked.has(k));
@@ -346,6 +353,7 @@ async function onText(text) {
   }
   // 보내자마자 「정리하고 있어요…」를 보여 준다(첫 응답이 늦어도 화면이 멈춘 것처럼 보이지 않게). 대화 영역(aria-live)에 있어 화면 읽기 프로그램도 읽는다
   const wait = bot('정리하고 있어요…');
+  let unfound = null; // 질문 형태인데 답변 자료에 없는 경우 서버가 주는 안내
   // 결과 전: 인사·감사·감정만 고정 문구로 받고, 사건 설명이면 그대로 정리한다(서버 api/ask.js 의 stage 'pre')
   {
     try {
@@ -356,6 +364,7 @@ async function onText(text) {
         if (d.resume) resumeDiagnosis(); // 질문에 답한 뒤 하던 진단 질문으로 돌아온다
         return;
       }
+      unfound = d.unfound || null;
       if (d.prefix) log.insertBefore(el('div', { class: 'msg bot' }, d.prefix), wait); // 공감 한 줄은 상태 표시 앞에 둔다
     } catch (e) {
       // 서버가 아예 응답하지 않으면(시간 초과) 정리 요청도 같을 것이므로 바로 안내하고 버튼 질문으로 이어 간다
@@ -375,6 +384,13 @@ async function onText(text) {
   }
   mergeTrade(data.trade);
   renderLedger();
+  // 정리할 사건 내용이 하나도 없고 질문 형태였다면, 빈 확인 카드 대신 「안내 문서에 없음」 안내를 보이고 상황 정리를 권한다
+  const noFacts = Object.entries(state.facts).every(([k, v]) => k === 'crisis' || v === '모름') && !tradeLine();
+  if (unfound && noFacts && data.facts.crisis !== '있음') {
+    showReply(unfound);
+    choiceRow([['go', '지금 겪고 계신 상황을 정리해 볼까요?']], () => { state.buttonMode = true; next(); });
+    return;
+  }
   // 점검 표시는 서버가 점검 정보(debug)를 보낸 경우에만 나온다(서버 환경변수로만 켜진다. 주소에 붙여서는 켜지지 않는다)
   const DEBUG = Boolean(data.debug);
   const why = DEBUG ? data.debug.tried.filter((t) => !t.ok).map((t) => `${t.name}: ${t.reason}`).join(' · ') : '';
@@ -551,7 +567,8 @@ async function classifyNow() {
   const isFraud = r.result === 'fraud';
   // 첫 단계는 위의 「지금 가장 먼저 할 일」 상자에 크게 보여 준다.
   // 아래 「이제 이렇게 하세요」 단계가 있는 결과는 위쪽 목록을 단계마다 첫 문장만 남긴 짧은 요약으로 두고, 자세한 설명은 아래 단계에만 둔다
-  const hasNext = r.result !== 'out';
+  const hasNext = ['fraud', 'dispute', 'unclear'].includes(r.result);
+  const soft = ['wait', 'noharm', 'before', 'seller'].includes(r.result); // 정리표를 앞세우지 않는 결과
   const firstSentence = (t) => t.split(/(?<=[.!?])\s+/)[0];
   const steps = hasNext
     ? el('ul', { class: 'then-list' }, g.steps.slice(1).map((s) => el('li', {}, firstSentence(s))))
@@ -567,19 +584,24 @@ async function classifyNow() {
     g.steps.length > 1 ? el('h4', { class: 'then-label' }, hasNext ? '그다음 할 일(자세한 방법은 아래 단계에)' : '그다음 할 일') : null, steps,
     el('div', { class: 'orgs' }, g.orgs.map((o) => el('div', { class: 'org' }, el('b', {}, o.name), safeHref(o.link) ? el('a', { href: safeHref(o.link), target: '_blank', rel: 'noopener' }, o.how) : el('span', {}, o.how)))),
     r.money ? moneyBox(r.money) : null,
+    basisLine(r.basis),
     el('p', { class: 'disclaimer' }, '※ 이 안내는 법적 판단이 아닙니다. 사기 여부는 수사기관이, 분쟁은 조정 기관이 판단해요.'),
   );
   const resultMsg = botWide(box);
   state.resultNode = resultMsg;
-  if (r.result === 'dispute') botWide(draftBox());
-  if (r.result !== 'out') {
+  if (r.result === 'dispute' || r.result === 'wait') botWide(draftBox(r));
+  if (soft) {
+    // 사기·분쟁이 아닌 결과: 증거 정리표는 접어 두고, 필요하면 열어 쓰게 한다
+    const fold = el('details', { class: 'soft-sheet' }, el('summary', {}, '필요하면 증거 정리표를 만들 수 있어요'), sheetBox(r));
+    botWide(fold);
+  } else if (r.result !== 'out') {
     // 결과만 읽고 지나치지 않게, 바로 아래에서 증거 정리표를 만들 차례임을 크게 알린다
     botWide(el('p', { class: 'sheet-lead' }, '다음은 기관에 낼 증거 정리표를 만들어요'));
     botWide(sheetBox(r)); botWide(nextBox(r));
   }
   const laws = lawBox(r);
   if (laws) botWide(laws);
-  setStage(2, { sheet: r.result !== 'out' });
+  setStage(2, { sheet: r.result !== 'out' && !soft });
   const row = el('div', { class: 'row' },
     el('button', { class: 'btn outlined', type: 'button', onclick: openAgent }, '365센터 상담원 연결'),
     el('button', { class: 'btn ghost', type: 'button', onclick: restart }, '처음부터 다시'));
@@ -596,6 +618,19 @@ async function classifyNow() {
   });
 }
 
+// 「근거: 문서 이름 (출처 주소)」 한 줄. 이름·주소는 서버가 답변 자료 조각 첫 줄의 「출처:」와 문서정보에서 붙인다(AI 가 쓴 글이 아니다)
+function basisLine(list) {
+  if (!list?.length) return null;
+  const p = el('p', { class: 'result-basis' }, '근거: ');
+  list.forEach((x, i) => {
+    if (i) p.append(' · ');
+    p.append(x.name);
+    const u = (x.urls || []).map(safeHref).find(Boolean);
+    if (u) p.append(' (', el('a', { href: u, target: '_blank', rel: 'noopener' }, u), ')');
+  });
+  return p;
+}
+
 // 금액에 따른 안내(서버 api/_lib/money.js 가 확인된 자료만으로 만든 문장)
 function moneyBox(m) {
   return el('div', { class: 'money' },
@@ -610,7 +645,7 @@ function whyBox(r) {
   const used = (r.uses || []).map((k) => [FIELDS[k].label, state.facts[k]]);
   if (used.length) box.append(el('p', { class: 'why-sub' }, '판단에 쓴 칸'),
     el('ul', { class: 'why-used' }, used.map(([l, v]) => el('li', {}, el('span', {}, l), el('b', {}, v)))));
-  const unknown = r.result === 'out' ? [] : ['payment', 'receipt', 'contact', 'fakePost', 'product'].filter((k) => state.facts[k] === '모름');
+  const unknown = ['out', 'before', 'seller', 'noharm'].includes(r.result) ? [] : ['payment', 'receipt', 'contact', 'fakePost', 'product'].filter((k) => state.facts[k] === '모름');
   if (unknown.length) {
     box.append(el('p', { class: 'why-sub' }, '「모름」으로 남은 칸 — 이 칸을 알면 안내가 더 정확해져요'));
     for (const k of unknown) {
@@ -643,13 +678,15 @@ async function reclassify(key, value, msg) {
 }
 
 function headline(r) {
-  return { fraud: '사기가 의심되는 상황이에요', dispute: '거래 분쟁으로 보여요', unclear: '상담원과 함께 확인이 필요해요' }[r.result]
+  return { fraud: '사기가 의심되는 상황이에요', dispute: '거래 분쟁으로 보여요', unclear: '상담원과 함께 확인이 필요해요',
+    wait: '아직 사기인지 알 수 없어요', noharm: r.variant === 'regret' ? '피해로 보기는 어려워요' : '지금은 피해로 보이지 않아요',
+    before: '거래 전에 확인해 보세요', seller: '판매자 입장에서 확인해 보세요' }[r.result]
     || (r.variant === 'mistransfer' ? '착오송금은 은행과 예금보험공사로 가세요' : '보이스피싱이면 지금 112에 신고하세요');
 }
 
-function draftBox() {
+function draftBox(r) {
   const ta = el('textarea', { id: 'draft', rows: 6 },
-    `안녕하세요. [거래 날짜]에 [상품명]을 구매한 사람입니다.\n받은 물건이 판매 글 설명과 달라(상태: ${state.facts.receipt}) 환불을 요청드립니다.\n판매 글 캡처와 받은 물건 사진을 함께 보내 드립니다.\n[답변 기한]까지 답을 주시면 감사하겠습니다.`);
+    r?.guide?.messageDraft || `안녕하세요. [거래 날짜]에 [상품명]을 구매한 사람입니다.\n받은 물건이 판매 글 설명과 달라(상태: ${state.facts.receipt}) 환불을 요청드립니다.\n판매 글 캡처와 받은 물건 사진을 함께 보내 드립니다.\n[답변 기한]까지 답을 주시면 감사하겠습니다.`);
   return el('div', { class: 'sheet draft' },
     el('h3', {}, '판매자에게 보낼 요청 메시지 초안'),
     el('p', { class: 'sub' }, '[ ] 칸을 고친 뒤 복사해 거래 앱 대화창에 보내세요.'),
