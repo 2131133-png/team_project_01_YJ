@@ -911,16 +911,16 @@ function sheetBox(r) {
   const pre = el('pre', { 'aria-label': '정리표 미리보기' });
   const values = () => Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value]));
   const files = () => state.photos.map((p) => p.file);
-  const TOTAL = SHEET_INPUTS.length + 1; // 입력 5칸 + 증거 사진 1칸 = 6칸
-  const bar = el('i'); const count = el('b', {}, `0 / ${TOTAL}칸 채움`);
+  const TOTAL = SHEET_INPUTS.length; // 정리표 입력 칸 수(증거 사진은 선택이라 칸 수에 넣지 않는다)
+  const bar = el('i'); const count = el('b', {}, `정리표 0 / ${TOTAL}칸 채움`);
   const meter = el('div', { class: 'sheet-meter', role: 'group', 'aria-label': '정리표 채움 현황' }, el('span', { class: 'meter-bar', 'aria-hidden': 'true' }, bar), count);
-  const fillCount = () => Object.values(inputs).filter((i) => i.value.trim()).length + (state.photos.length ? 1 : 0);
+  const fillCount = () => Object.values(inputs).filter((i) => i.value.trim()).length;
   const refresh = () => {
     pre.textContent = sheetText(r, values(), files());
     persist();
     const n = fillCount();
     bar.style.width = `${(n / TOTAL) * 100}%`;
-    count.textContent = `${n} / ${TOTAL}칸 채움`;
+    count.textContent = `정리표 ${n} / ${TOTAL}칸 채움`;
     window.dispatchEvent(new CustomEvent('sheet-progress', { detail: { filled: n, total: TOTAL } })); // 「남은 일」 1번 체크용
   };
   state.onPhotos = refresh;
@@ -967,7 +967,7 @@ function sheetBox(r) {
 
   const lead = r.result === 'unclear'
     ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요.'
-    : '기관에 낼 서류예요. 칸을 모두 채우면 됩니다.';
+    : `기관에 낼 서류예요. 정리표 ${SHEET_INPUTS.length}칸을 채우면 됩니다. 증거 사진은 선택이에요.`;
   const docIcon = el('span', { class: 'sheet-icon', 'aria-hidden': 'true' });
   docIcon.innerHTML = '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>';
   const box = el('div', { class: 'sheet' },
@@ -996,7 +996,7 @@ function nextSteps(r) {
   const sheetStep = {
     key: 'sheet',
     title: '증거 정리표 채우기',
-    text: r.result === 'unclear' ? '상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요. 칸을 모두 채우면 자동으로 체크돼요.' : '기관에 낼 서류예요. 칸을 모두 채우면 자동으로 체크돼요.',
+    text: r.result === 'unclear' ? `상담원에게 그대로 보여 줄 자료예요. 아는 것만 적어도 괜찮아요. 정리표 ${SHEET_INPUTS.length}칸을 채우면 자동으로 체크돼요.` : `기관에 낼 서류예요. 정리표 ${SHEET_INPUTS.length}칸을 채우면 자동으로 체크돼요.`,
     action: { label: '정리표 칸 채우기', onclick: openSheetFold },
   };
   // 정리표 5번(첨부 증거)을 먼저 갖춘 뒤에 기관으로 간다 — 바로 신고부터 안내하지 않는다
@@ -1121,7 +1121,20 @@ function faqRow(r) {
     },
   }, f.q)));
   bar.hidden = false;
+  bar.scrollLeft = 0;
+  updateSuggestScroll();
 }
+// 추천 질문이 한 줄에 다 안 들어가(좁은 화면) 옆으로 밀어야 보이면, 끝을 흐리게 하고 안내 문구를 붙인다
+function updateSuggestScroll() {
+  const bar = $('#suggest');
+  if (bar.hidden) return;
+  const more = bar.scrollWidth > bar.clientWidth + 2 && bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 2;
+  bar.classList.toggle('more', more);
+  const label = bar.querySelector('.suggest-label');
+  if (label) label.textContent = bar.scrollWidth > bar.clientWidth + 2 ? '이런 질문도 많이 해요 (옆으로 밀어 보세요) →' : '이런 질문도 많이 해요';
+}
+$('#suggest').addEventListener('scroll', updateSuggestScroll, { passive: true });
+window.addEventListener('resize', updateSuggestScroll);
 
 // ---------- 관련 법령 보기(국가법령정보 조회) ----------
 const lawLink = (l) => encodeURI(`https://www.law.go.kr/법령/${l.name}/제${l.jo.no}조${l.jo.branch ? `의${l.jo.branch}` : ''}`);
