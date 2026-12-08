@@ -1,4 +1,4 @@
-// 로컬 실행용: public 화면 + /api/* 함수를 한 번에 띄운다
+// 로컬 실행용 서버: public 화면 + /api/* 함수를 한 번에 띄운다
 //   node --env-file=.env server.js   (또는 npm start)
 // Vercel 에 올리면 이 파일 대신 Vercel 이 api/*.js 를 직접 부른다.
 import http from 'node:http';
