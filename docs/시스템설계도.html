@@ -103,7 +103,7 @@
 
     <!-- ai.js -->
     <rect x="48" y="376" width="200" height="48" rx="6" fill="#ffffff" stroke="#111111"/>
-    <text x="148" y="396" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">AI 순서대로 부르기</text>
+    <text x="148" y="396" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">AI 부르기</text>
     <text x="148" y="412" fill="#555555" font-size="9" text-anchor="middle" font-family="'Geist Mono', monospace">_lib/ai.js · timeout 8s</text>
 
     <!-- rules + guides -->
@@ -118,11 +118,11 @@
     <text x="116" y="560" fill="#555555" font-size="9" text-anchor="middle" font-family="'Geist Mono', monospace">글 정리 · 질문 답변</text>
     <text x="116" y="574" fill="#949494" font-size="8" text-anchor="middle" font-family="'Geist Mono', monospace">서버 환경변수</text>
 
-    <!-- AI 예비 순서 -->
+    <!-- AI 없이 기본 값 -->
     <rect x="212" y="520" width="144" height="64" rx="6" fill="#ffffff"/>
     <rect x="212" y="520" width="144" height="64" rx="6" fill="rgba(17,17,17,0.02)" stroke="rgba(17,17,17,0.20)" stroke-dasharray="4,3"/>
-    <text x="284" y="544" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">AI 예비 순서</text>
-    <text x="284" y="564" fill="#555555" font-size="12" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">다 실패하면 시연 값</text>
+    <text x="284" y="544" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">AI 없이 기본 값(시연 값)</text>
+    <text x="284" y="564" fill="#555555" font-size="12" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">실패하면 시연 값</text>
 
     <!-- .env -->
     <rect x="408" y="520" width="128" height="64" rx="6" fill="#ffffff"/>
@@ -143,15 +143,15 @@
     <line x1="376" y1="656" x2="404" y2="656" stroke="#2c7dfa" stroke-width="1.2"/>
     <text x="412" y="660" fill="#555555" font-size="12" font-family="'Noto Sans KR', sans-serif">HTTP 호출</text>
     <line x1="476" y1="656" x2="500" y2="656" stroke="#555555" stroke-dasharray="4,3"/>
-    <text x="508" y="660" fill="#555555" font-size="12" font-family="'Noto Sans KR', sans-serif">예비</text>
+    <text x="508" y="660" fill="#555555" font-size="12" font-family="'Noto Sans KR', sans-serif">AI 없이</text>
     <text x="24" y="688" fill="#949494" font-size="12" font-family="'Noto Sans KR', sans-serif">응답(사실 항목 · 결과)은 같은 길로 화면에 돌아온다 — 돌아오는 선은 생략.</text>
   </svg>
 
   <div class="notes">
-    <div class="note"><b>저장하지 않는 구조</b>서버에는 데이터베이스가 없다. 피해 내용·정리표는 이용자 기기의 화면 안에만 있고, AI에 보낼 때는 계좌·전화번호를 가린다. 브라우저에 남는 것은 「큰 글씨」 설정 하나뿐이다.</div>
-    <div class="note"><b>근거와 범위</b>안내 문구마다 docs/답변참고문서 의 문서 이름을 붙인다. 공공 API는 쓰지 않는다(기획서에 없음). 위기 표현은 화면과 서버 두 곳에서 확인한다.</div>
+    <div class="note"><b>저장하지 않는 구조</b>서버에는 데이터베이스가 없다. 피해 내용·정리표는 이용자 기기의 화면 안에만 있고, AI에 보낼 때는 계좌·전화번호를 가린다. 이 기기에는 「큰 글씨」 설정(계속 보관)과 이 탭의 작성 중인 내용(탭을 닫으면 삭제)만 남는다.</div>
+    <div class="note"><b>근거와 범위</b>안내 문구마다 docs/답변참고문서 의 문서 이름을 붙인다. 공공데이터 API는 이번 버전에서 연결하지 않았다. 위기 표현은 화면과 서버 두 곳에서 확인한다.</div>
   </div>
-  <div class="foot"><span>docs/시스템설계도.html → .pdf</span><span>2026-11-19 · 1차 완성 기준</span></div>
+  <div class="foot"><span>docs/시스템설계도.html → .pdf</span><span>2026-12-08 · 최종 제출 기준</span></div>
 </section>
 
 <!-- ───────────── 2장: 처리 흐름 ───────────── -->
@@ -245,7 +245,7 @@
     <rect x="100" y="500" width="200" height="64" rx="6" fill="rgba(6,199,85,0.08)" stroke="#06c755" stroke-width="1.2"/>
     <text x="200" y="524" fill="#111111" font-size="12" font-weight="700" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">규칙표로 분류</text>
     <text x="200" y="540" fill="#555555" font-size="9" text-anchor="middle" font-family="'Geist Mono', monospace">rules.js · classify()</text>
-    <text x="200" y="556" fill="#555555" font-size="12" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">범위 밖 → 규칙 1~8 → 판단 어려움</text>
+    <text x="200" y="556" fill="#555555" font-size="12" text-anchor="middle" font-family="'Noto Sans KR', sans-serif">범위 밖 → 규칙 1~12 → 판단 어려움</text>
 
     <!-- 결과 (끝) -->
     <rect x="40" y="604" width="320" height="72" rx="20" fill="rgba(85,85,85,0.10)" stroke="#949494"/>
@@ -276,7 +276,7 @@
     <text x="444" y="724" fill="#555555" font-size="12" font-family="'Noto Sans KR', sans-serif">되돌아감</text>
   </svg>
 
-  <div class="foot"><span>docs/시스템설계도.html → .pdf</span><span>기획서 〈표 5〉 사실 항목 · 〈표 7〉 분류 규칙표 기준</span></div>
+  <div class="foot"><span>docs/시스템설계도.html → .pdf</span><span>사실 항목 · 분류 규칙표(rules.js) 기준</span></div>
 </section>
 </body>
 </html>
