@@ -1,5 +1,6 @@
 {
   "name": "used-trade-damage-guide",
+  "description": "중고거래 피해 대응 길잡이",
   "private": true,
   "type": "module",
   "scripts": {
